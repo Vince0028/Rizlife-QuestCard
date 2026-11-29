@@ -265,6 +265,20 @@ export function TeacherWorkspace({
   );
   const [batchAssignBusy, setBatchAssignBusy] = useState(false);
 
+  // Individual Student Progress Reminder Notifications (Brevo)
+  const [notifyingStudentId, setNotifyingStudentId] = useState<string | null>(null);
+  const [notifyCooldowns, setNotifyCooldowns] = useState<Record<string, number>>({});
+  const [currentTime, setCurrentTime] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const hasActiveCooldown = Object.values(notifyCooldowns).some(
+      (exp) => exp > currentTime
+    );
+    if (!hasActiveCooldown) return;
+    const timer = setInterval(() => setCurrentTime(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [notifyCooldowns, currentTime]);
+
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmState, setConfirmState] = useState<{
     title: string;
@@ -427,6 +441,128 @@ export function TeacherWorkspace({
     }
     return map;
   }, [workspace]);
+
+  const getStudentProgressStats = useCallback(
+    (studentId: string) => {
+      if (!workspace) return { stampedCount: 0, totalQuests: 0, completionPct: 0 };
+      const totalQuests = workspace.quests.length;
+      let stampedCount = 0;
+      for (const q of workspace.quests) {
+        if (submissionMap.get(`${studentId}:${q.id}`)?.status === "STAMPED") {
+          stampedCount += 1;
+        }
+      }
+      const completionPct =
+        totalQuests > 0 ? Math.round((stampedCount / totalQuests) * 100) : 0;
+      return { stampedCount, totalQuests, completionPct };
+    },
+    [workspace, submissionMap]
+  );
+
+  const handleNotifyStudent = useCallback(
+    async (student: WorkspaceStudentItem) => {
+      if (!workspace) return;
+      if (!student.email || !student.email.trim()) {
+        showToast("err", "Cannot notify: Student has no email address on file.");
+        return;
+      }
+      const exp = notifyCooldowns[student.id];
+      if (exp && exp > Date.now()) {
+        showToast(
+          "err",
+          "A reminder was recently sent. Please wait before notifying again."
+        );
+        return;
+      }
+
+      setNotifyingStudentId(student.id);
+      const res = await apiFetch(`${apiBase}/students/notify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentId: student.id,
+          sectionId: workspace.section.id,
+        }),
+      });
+      setNotifyingStudentId(null);
+
+      if (res.ok) {
+        setNotifyCooldowns((prev) => ({
+          ...prev,
+          [student.id]: Date.now() + 60000,
+        }));
+        const msg =
+          res.data.message ||
+          `Reminder email successfully sent to ${student.email}.`;
+        showToast("ok", msg);
+      } else {
+        showToast("err", res.data.error || "Failed to send progress reminder.");
+      }
+    },
+    [apiBase, notifyCooldowns, showToast, workspace]
+  );
+
+  const renderNotifyStudentButton = useCallback(
+    (student: WorkspaceStudentItem, variant: "normal" | "compact" = "normal") => {
+      const stats = getStudentProgressStats(student.id);
+      const hasNoEmail = !student.email || !student.email.trim();
+      const isComplete = stats.totalQuests > 0 && stats.stampedCount === stats.totalQuests;
+      const cooldownExp = notifyCooldowns[student.id] ?? 0;
+      const isCoolingDown = cooldownExp > currentTime;
+      const cooldownSecondsLeft = Math.ceil((cooldownExp - currentTime) / 1000);
+      const isSending = notifyingStudentId === student.id;
+      const isDisabled = hasNoEmail || isComplete || isCoolingDown || isSending;
+
+      let tooltipTitle = `Send Brevo progress reminder email to ${student.email} (${stats.completionPct}% completed)`;
+      if (hasNoEmail) tooltipTitle = "Student has no email address on file";
+      else if (isComplete) tooltipTitle = "Student has already completed 100% of quests";
+      else if (isCoolingDown)
+        tooltipTitle = `Reminder recently sent. Cooldown active (${cooldownSecondsLeft}s left)`;
+      else if (isSending) tooltipTitle = "Sending reminder email via Brevo...";
+
+      return (
+        <button
+          type="button"
+          disabled={isDisabled}
+          title={tooltipTitle}
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleNotifyStudent(student);
+          }}
+          className={`btn-heritage-paper ${
+            variant === "compact"
+              ? "px-2 py-0.5 text-[10px]"
+              : "px-2.5 py-1 text-[11px]"
+          } disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition`}
+        >
+          {isSending ? (
+            <>
+              <RefreshCw className="h-3 w-3 animate-spin text-[#8A6923]" />
+              <span>Sending...</span>
+            </>
+          ) : isCoolingDown ? (
+            <>
+              <CheckCircle2 className="h-3 w-3 text-[#0E8F47]" />
+              <span>Sent ({cooldownSecondsLeft}s)</span>
+            </>
+          ) : (
+            <>
+              <Mail className="h-3 w-3" />
+              <span>{variant === "compact" ? "Notify" : "Notify this student"}</span>
+            </>
+          )}
+        </button>
+      );
+    },
+    [
+      currentTime,
+      getStudentProgressStats,
+      handleNotifyStudent,
+      notifyingStudentId,
+      notifyCooldowns,
+    ]
+  );
+
 
   const pendingCountByStudent = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1825,6 +1961,8 @@ export function TeacherWorkspace({
                     );
                   })}
                 </select>
+                {activeStampCardStudent &&
+                  renderNotifyStudentButton(activeStampCardStudent, "normal")}
                 <button
                   type="button"
                   onClick={() => void loadWorkspace(selectedSectionId)}
@@ -1961,6 +2099,7 @@ export function TeacherWorkspace({
                   </th>
                   <th className="px-3 py-2.5">Course</th>
                   <th className="px-3 py-2.5 text-center">Progress</th>
+                  <th className="px-3 py-2.5 text-center min-w-[95px]">Reminder</th>
                   {workspace.quests.map((q) => (
                     <th
                       key={q.id}
@@ -2005,6 +2144,9 @@ export function TeacherWorkspace({
                       </td>
                       <td className="px-3 py-2 text-center font-mono font-bold text-[#0E8F47]">
                         {stampedCount}/{workspace.quests.length}
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        {renderNotifyStudentButton(st, "compact")}
                       </td>
                       {workspace.quests.map((q) => {
                         const sub = submissionMap.get(`${st.id}:${q.id}`);
@@ -2627,14 +2769,17 @@ export function TeacherWorkspace({
                       )}
                     </td>
                     <td className="px-3 py-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openEditStudentDrawer(st)}
-                        className="btn-heritage-paper px-3 py-1 text-[11px]"
-                      >
-                        <Edit3 className="h-3 w-3" />
-                        Edit
-                      </button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        {renderNotifyStudentButton(st, "normal")}
+                        <button
+                          type="button"
+                          onClick={() => openEditStudentDrawer(st)}
+                          className="btn-heritage-paper px-3 py-1 text-[11px]"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          Edit
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -3429,6 +3574,23 @@ export function TeacherWorkspace({
             <button type="submit" className="btn-heritage-primary w-full py-2.5 text-sm">
               Save Student Changes
             </button>
+
+            <div className="space-y-2 border-t border-[#C6B393] pt-4">
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                Student Progress Reminder
+              </label>
+              <div className="flex items-center justify-between gap-2 rounded border border-[#C6B393] bg-[#FAF7F2] p-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-[#16192C]">
+                    Email Reminder via Brevo
+                  </div>
+                  <div className="text-[11px] text-[#5E5246]">
+                    Sends overall completion % and Manila deadlines
+                  </div>
+                </div>
+                {renderNotifyStudentButton(editStudentTarget, "normal")}
+              </div>
+            </div>
 
             <div className="space-y-2.5 border-t border-[#C6B393] pt-4">
               <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">

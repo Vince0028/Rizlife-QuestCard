@@ -16,6 +16,7 @@
     "./leaderboard": "./src/leaderboard.ts",
     "./deadline": "./src/deadline.ts",
     "./digest": "./src/digest.ts",
+    "./brevo": "./src/brevo.ts",
     "./cron-auth": "./src/cron-auth.ts",
     "./excel": "./src/excel.ts",
     "./validation": "./src/validation.ts",

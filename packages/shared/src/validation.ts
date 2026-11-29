@@ -206,3 +206,12 @@ export const systemSettingsSchema = z.object({
   allowedStaffDomain: z.string().trim().min(3).max(100).toLowerCase(),
   microsoftSsoEnabled: z.boolean(),
 });
+
+export const notifyStudentSchema = z.object({
+  studentId: z.string().trim().min(1, "Student ID is required."),
+  sectionId: z.string().trim().min(1, "Section ID is required."),
+  customNote: z.string().trim().max(500, "Custom note cannot exceed 500 characters.").optional().nullable(),
+});
+
+export type NotifyStudentInput = z.infer<typeof notifyStudentSchema>;
+
