@@ -11,7 +11,7 @@
  * Next.js; Next's route handlers accept them as-is.
  */
 import { generateStudentImportCsvTemplate } from "./excel";
-import { updateEnrollmentTrackSchema } from "./validation";
+import { notifyStudentSchema, updateEnrollmentTrackSchema } from "./validation";
 import {
   bulkImportStudentsForSection,
   createManagedQuest,
@@ -23,6 +23,7 @@ import {
   getDigestLogPreview,
   getSectionWorkspaceData,
   listManageableSections,
+  notifyStudentProgress,
   removeStudentFromSection,
   reorderManagedQuest,
   resetManagedUserPassword,
@@ -262,6 +263,28 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
           },
         })
       ),
+    },
+
+    // /api/workspace/students/notify
+    studentsNotify: {
+      POST: guard(async ({ req, session }) => {
+        if (session.role === "STUDENT") {
+          return Response.json(
+            { error: "Forbidden: Students cannot send progress notifications." },
+            { status: 403 }
+          );
+        }
+        const body = await readJson(req);
+        const parsed = notifyStudentSchema.safeParse(body);
+        if (!parsed.success) {
+          return Response.json(
+            { error: parsed.error.issues[0]?.message || "Invalid payload." },
+            { status: 400 }
+          );
+        }
+        const result = await notifyStudentProgress(session, parsed.data);
+        return Response.json(result, { status: 200 });
+      }),
     },
 
     // /api/workspace/submissions/review

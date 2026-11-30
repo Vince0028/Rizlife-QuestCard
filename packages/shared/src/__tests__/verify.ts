@@ -13,7 +13,16 @@ import { runSessionRevocationChecks } from "./session-revocation";
 import { runAuthHardeningChecks } from "./auth-hardening";
 import { signSessionToken, verifySessionToken } from "../auth";
 import { hashPassword, verifyPassword } from "../password";
-import { createSectionSchema, validateSubmissionUrl } from "../validation";
+import {
+  createSectionSchema,
+  notifyStudentSchema,
+  validateSubmissionUrl,
+} from "../validation";
+import {
+  formatStudentDisplayName,
+  formatStudentFormalName,
+  sendStudentReminderEmail,
+} from "../brevo";
 import { computeLeaderboard } from "../leaderboard";
 import { buildDigestEmailHtml } from "../digest";
 import {
@@ -274,7 +283,91 @@ async function run() {
   // 15. Login enumeration/lockout/throttle, temp passwords, policy, API gate, rotation
   await runAuthHardeningChecks();
 
-  // 16. Supabase backend: EmailDigestLog.htmlPreview is lazy (not in table snapshots).
+  // 17. Brevo student reminder validation and safe fallback
+  const validNotify = notifyStudentSchema.safeParse({
+    studentId: "stu_123",
+    sectionId: "sec_456",
+    customNote: "Please complete tasks before Friday.",
+  });
+  assert.equal(validNotify.success, true);
+
+  const invalidNotify = notifyStudentSchema.safeParse({
+    studentId: "",
+    sectionId: "sec_456",
+  });
+  assert.equal(invalidNotify.success, false);
+
+  const longNoteNotify = notifyStudentSchema.safeParse({
+    studentId: "stu_123",
+    sectionId: "sec_456",
+    customNote: "a".repeat(501),
+  });
+  assert.equal(longNoteNotify.success, false);
+
+  // Student name formatting helpers
+  assert.equal(
+    formatStudentDisplayName({
+      firstName: "Jose",
+      middleName: "Protacio",
+      lastName: "Rizal",
+    }),
+    "Jose Protacio Rizal"
+  );
+  assert.equal(
+    formatStudentFormalName({
+      firstName: "Jose",
+      middleName: "Protacio",
+      lastName: "Rizal",
+    }),
+    "Rizal, Jose Protacio"
+  );
+
+  // Brevo helper safe fallback without throwing unhandled exceptions
+  const brevoFallback = await sendStudentReminderEmail({
+    student: {
+      id: "stu_1",
+      firstName: "Jose",
+      lastName: "Rizal",
+      email: "jrizal@student.apc.edu.ph",
+    },
+    section: {
+      id: "sec_1",
+      code: "RIZAL101",
+      name: "Life and Works of Rizal",
+      term: "Term 2 AY 2026-2027",
+    },
+    teacherName: "Prof. Blumentritt",
+    quests: [
+      {
+        id: "q_1",
+        taskNumber: 1,
+        title: "Introduction to Rizal",
+        submissionStatus: "STAMPED",
+      },
+      {
+        id: "q_2",
+        taskNumber: 2,
+        title: "Noli Me Tangere",
+        submissionStatus: "NEEDS_REVISION",
+        teacherFeedback: "Please update your link.",
+      },
+      {
+        id: "q_3",
+        taskNumber: 3,
+        title: "El Filibusterismo",
+        submissionStatus: "NOT_STARTED",
+        deadline: new Date(Date.now() - 86400000).toISOString(),
+      },
+    ],
+  });
+  assert.equal(typeof brevoFallback.ok, "boolean");
+  // In test environment without real key, it returns ok: false with informative error instead of throwing
+  if (!process.env.BREVO_API_KEY) {
+    assert.equal(brevoFallback.ok, false);
+    assert.ok(brevoFallback.error?.includes("BREVO_API_KEY"));
+  }
+
+  // 18. Supabase backend: EmailDigestLog.htmlPreview is lazy (not in table snapshots).
   //     Keep last: it points the adapter at a fake PostgREST for its duration.
   await runAdapterLazyColumnChecks();
 

@@ -14,6 +14,8 @@ import {
 import {
   createSectionSchema,
   createStudentSchema,
+  notifyStudentSchema,
+  type NotifyStudentInput,
   questPayloadSchema,
   reviewSubmissionSchema,
   submitQuestSchema,
@@ -21,6 +23,7 @@ import {
   updateStudentSchema,
   validateSubmissionUrl,
 } from "./validation";
+import { sendStudentReminderEmail } from "./brevo";
 import type { RoleValue, SessionPayload, SubmissionStatusValue } from "./types";
 
 const GENERIC_SERVER_ERROR =
@@ -38,7 +41,7 @@ export function toWorkspaceError(err: unknown): { status: number; message: strin
     code?: unknown;
     message?: unknown;
   };
-  if (typeof e.status === "number" && e.status >= 400 && e.status < 500) {
+  if (typeof e.status === "number" && e.status >= 400 && e.status < 600) {
     return {
       status: e.status,
       message: typeof e.message === "string" ? e.message : "Request failed.",
@@ -1289,3 +1292,145 @@ export async function triggerManualSectionDigest(
   await assertSectionAccess(sectionId, user);
   return sendSectionDigest(sectionId, "MANUAL");
 }
+
+/**
+ * Sends an individual student progress reminder email via Brevo.
+ * Scoped to teachers managing the section or admins.
+ */
+export async function notifyStudentProgress(
+  actor: SessionPayload,
+  input: NotifyStudentInput
+) {
+  if (actor.role !== "TEACHER" && actor.role !== "ADMIN") {
+    throw clientError("Forbidden: Only teachers and admins can notify students.", 403);
+  }
+
+  const section = await assertSectionAccess(input.sectionId, actor);
+
+  const enrollment = await prisma.enrollment.findUnique({
+    where: {
+      studentId_sectionId: {
+        studentId: input.studentId,
+        sectionId: input.sectionId,
+      },
+    },
+    include: {
+      student: {
+        select: {
+          id: true,
+          studentId: true,
+          firstName: true,
+          middleName: true,
+          lastName: true,
+          email: true,
+        },
+      },
+    },
+  });
+
+  if (!enrollment) {
+    throw clientError("Student is not enrolled in this section.", 404);
+  }
+
+  const student = enrollment.student;
+  if (!student.email || !student.email.trim()) {
+    throw clientError("Student does not have an email address on file.", 400);
+  }
+
+  const [quests, submissions] = await Promise.all([
+    prisma.quest.findMany({
+      where: { sectionId: input.sectionId },
+      orderBy: { taskNumber: "asc" },
+    }),
+    prisma.submission.findMany({
+      where: {
+        studentId: input.studentId,
+        quest: { sectionId: input.sectionId },
+      },
+      select: {
+        id: true,
+        questId: true,
+        status: true,
+        teacherFeedback: true,
+      },
+    }),
+  ]);
+
+  const subMap = new Map(submissions.map((s) => [s.questId, s]));
+  const questItems = quests.map((q) => {
+    const sub = subMap.get(q.id);
+    return {
+      id: q.id,
+      taskNumber: q.taskNumber,
+      title: q.title,
+      category: q.category,
+      deadline: q.deadline,
+      submissionStatus: (sub?.status as SubmissionStatusValue) || "NOT_STARTED",
+      teacherFeedback: sub?.teacherFeedback || null,
+    };
+  });
+
+  const teacherName = section.teacher
+    ? `${section.teacher.firstName} ${section.teacher.lastName}`
+    : actor.role === "ADMIN"
+    ? `${actor.firstName} ${actor.lastName} (Administrator)`
+    : `${actor.firstName} ${actor.lastName}`;
+
+  const completedCount = questItems.filter((q) => q.submissionStatus === "STAMPED").length;
+  const totalQuests = questItems.length;
+  const completionPercentage =
+    totalQuests > 0 ? Math.round((completedCount / totalQuests) * 100) : 0;
+
+  const result = await sendStudentReminderEmail({
+    student: {
+      id: student.id,
+      firstName: student.firstName,
+      middleName: student.middleName,
+      lastName: student.lastName,
+      email: student.email,
+      studentId: student.studentId,
+    },
+    section: {
+      id: section.id,
+      code: section.code,
+      name: section.name,
+      term: section.term,
+    },
+    teacherName,
+    teacherEmail: section.teacher?.email ?? actor.email,
+    customNote: input.customNote,
+    quests: questItems,
+  });
+
+  if (!result.ok) {
+    console.error("[RizLife Brevo] Failed to send reminder email:", {
+      studentId: student.id,
+      email: student.email,
+      sectionCode: section.code,
+      error: result.error,
+    });
+    throw clientError(result.error || "Failed to send reminder email via Brevo.", result.statusCode || 502);
+  }
+
+  console.info("[RizLife Brevo] Reminder email sent successfully:", {
+    studentId: student.id,
+    email: student.email,
+    sectionCode: section.code,
+    messageId: result.messageId,
+    completionPercentage,
+  });
+
+  return {
+    ok: true,
+    messageId: result.messageId,
+    recipientEmail: student.email,
+    recipientName: `${student.firstName} ${student.lastName}`,
+    progress: {
+      completedCount,
+      totalQuests,
+      completionPercentage,
+    },
+    message: `Reminder email successfully sent to ${student.email} (${completionPercentage}% completed).`,
+  };
+}
+
