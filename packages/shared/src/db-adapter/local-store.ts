@@ -84,6 +84,19 @@ export function createInitialSeedData(): Store {
     Enrollment: [
       build("Enrollment", { id: "enr_demo_bsit", studentId: "usr_student_demo", sectionId: "sec_bsit_t2" }),
     ],
+    QuestCard: [
+      build("QuestCard", {
+        id: "qc_default_bsit_t2",
+        sectionId: "sec_bsit_t2",
+        title: "QUEST CARD",
+        subtitle: "Life and Works of Rizal",
+        description: "Default course Quest Card for tracking Rizal tasks and stamps.",
+        defaultStampId: "rizal-piso",
+        themePreset: "heritage-parchment",
+        isDefault: true,
+      }),
+    ],
+    StudentQuestCardCustomization: [],
     Quest: [],
     Submission: [],
     EmailDigestLog: [],

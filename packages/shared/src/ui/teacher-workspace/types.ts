@@ -11,9 +11,22 @@ export interface WorkspaceSectionOption {
   _count?: { enrollments: number; quests: number };
 }
 
+export interface WorkspaceQuestCardItem {
+  id: string;
+  sectionId: string;
+  title: string;
+  subtitle: string;
+  description: string | null;
+  defaultStampId: string;
+  themePreset: string;
+  isDefault: boolean;
+  createdAt: string;
+}
+
 export interface WorkspaceQuestItem {
   id: string;
   sectionId: string;
+  questCardId?: string | null;
   taskNumber: number;
   title: string;
   description: string;
@@ -45,6 +58,7 @@ export interface WorkspaceSubmissionItem {
   submissionUrl: string | null;
   studentNote: string | null;
   status: SubmissionStatusValue;
+  stampId?: string | null;
   teacherFeedback: string | null;
   firstSubmittedAt: string | null;
   submittedAt: string | null;
@@ -88,6 +102,7 @@ export interface WorkspacePayload {
     digestEnabled: boolean;
     lastDigestSentAt: string | null;
   };
+  questCards?: WorkspaceQuestCardItem[];
   quests: WorkspaceQuestItem[];
   students: WorkspaceStudentItem[];
   submissions: WorkspaceSubmissionItem[];

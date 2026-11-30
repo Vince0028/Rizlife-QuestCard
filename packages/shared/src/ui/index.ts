@@ -11,7 +11,12 @@ export { OpenLearningHelp } from "./OpenLearningHelp";
 export { ModalDrawer } from "./ModalDrawer";
 export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export { RizalMonumentWatermark } from "./RizalMonumentWatermark";
-export { RizalStampCircle, RizalPisoStampGraphic } from "./RizalStampCircle";
+export {
+  RizalStampCircle,
+  RizalPisoStampGraphic,
+  StampPresetGraphic,
+  StampPicker,
+} from "./RizalStampCircle";
 export {
   RizalQuestCardBoard,
   type QuestCardBoardItem,

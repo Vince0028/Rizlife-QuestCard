@@ -184,6 +184,8 @@ function buildClient(tx: TxLog | null): AnyRecord {
     user: createModelDelegate("User", tx),
     section: createModelDelegate("Section", tx),
     enrollment: createModelDelegate("Enrollment", tx),
+    questCard: createModelDelegate("QuestCard", tx),
+    studentQuestCardCustomization: createModelDelegate("StudentQuestCardCustomization", tx),
     quest: createModelDelegate("Quest", tx),
     submission: createModelDelegate("Submission", tx),
     emailDigestLog: createModelDelegate("EmailDigestLog", tx),

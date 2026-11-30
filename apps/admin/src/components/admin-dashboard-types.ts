@@ -62,4 +62,4 @@ export interface AdminOverviewResponse {
   };
 }
 
-export type AdminTab = "overview" | "users" | "sections" | "settings" | "override";
+export type AdminTab = "overview" | "users" | "sections" | "override";

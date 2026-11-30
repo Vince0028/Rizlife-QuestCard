@@ -4,12 +4,20 @@ import React from "react";
 import { AlertTriangle, Clock } from "lucide-react";
 import type { QuestCategoryValue, SubmissionStatusValue } from "../types";
 import { QUEST_CATEGORY_LABELS } from "../types";
+import {
+  DEFAULT_STAMPS,
+  getStampPreset,
+  type StampPreset,
+  type StampShape,
+} from "../quest-card-presets";
 
 interface RizalStampCircleProps {
   taskNumber: number;
   title: string;
   category: QuestCategoryValue;
   status: SubmissionStatusValue;
+  stampId?: string | null;
+  stampedByName?: string | null;
   isOverdue?: boolean;
   showTitle?: boolean;
   justStamped?: boolean;
@@ -150,11 +158,250 @@ export function RizalPisoStampGraphic({ className = "h-14 w-14" }: { className?:
   );
 }
 
-export function RizalStampCircle({
+export function getShapeClipStyle(shape: StampShape): React.CSSProperties {
+  switch (shape) {
+    case "hexagon":
+      return {
+        clipPath: "polygon(50% 2%, 95% 25%, 95% 75%, 50% 98%, 5% 75%, 5% 25%)",
+      };
+    case "octagon":
+      return {
+        clipPath:
+          "polygon(30% 3%, 70% 3%, 97% 30%, 97% 70%, 70% 97%, 30% 97%, 3% 70%, 3% 30%)",
+      };
+    case "shield":
+      return {
+        clipPath:
+          "polygon(12% 6%, 88% 6%, 92% 54%, 50% 97%, 8% 54%)",
+      };
+    case "starburst":
+      return {
+        clipPath:
+          "polygon(50% 0%, 61% 14%, 79% 8%, 82% 26%, 98% 35%, 90% 51%, 98% 68%, 81% 75%, 78% 93%, 60% 87%, 50% 100%, 40% 87%, 22% 93%, 19% 75%, 2% 68%, 10% 51%, 2% 35%, 18% 26%, 21% 8%, 39% 14%)",
+      };
+    case "badge":
+      return { borderRadius: "16px" };
+    default:
+      return { borderRadius: "9999px" };
+  }
+}
+
+export function StampPresetGraphic({
+  preset,
+  className = "h-14 w-14",
+}: {
+  preset: StampPreset;
+  className?: string;
+}) {
+  if (preset.icon === "rizal") {
+    return <RizalPisoStampGraphic className={className} />;
+  }
+
+  const fg = preset.textColor;
+  return (
+    <svg viewBox="0 0 100 100" className={className} aria-hidden="true">
+      <circle
+        cx="50"
+        cy="50"
+        r="44"
+        fill="none"
+        stroke={fg}
+        strokeWidth="2.2"
+        strokeDasharray="4 2.2"
+        opacity="0.9"
+      />
+      <circle
+        cx="50"
+        cy="50"
+        r="38"
+        fill="none"
+        stroke={fg}
+        strokeWidth="1.2"
+        opacity="0.7"
+      />
+      <text
+        x="50"
+        y="24"
+        fill={fg}
+        fontSize="6.4"
+        fontWeight="900"
+        letterSpacing="1.2"
+        textAnchor="middle"
+        fontFamily="Cinzel, Georgia, serif"
+      >
+        {preset.topLabel}
+      </text>
+
+      {preset.icon === "quill" && (
+        <g fill="none" stroke={fg} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M68 30 C56 32, 44 44, 34 65 L31 69 L37 66 C50 61, 63 48, 68 30 Z" fill={fg} fillOpacity="0.22" />
+          <path d="M31 69 L58 38" />
+          <path d="M40 66 H66" />
+        </g>
+      )}
+      {preset.icon === "star" && (
+        <polygon
+          points="50,30 55,44 70,44 58,53 62,67 50,58 38,67 42,53 30,44 45,44"
+          fill={fg}
+        />
+      )}
+      {preset.icon === "book" && (
+        <g fill="none" stroke={fg} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M50 35 C42 32, 34 33, 30 36 V64 C35 61, 43 61, 50 64 C57 61, 65 61, 70 64 V36 C66 33, 58 32, 50 35 Z" fill={fg} fillOpacity="0.18" />
+          <line x1="50" y1="35" x2="50" y2="64" />
+        </g>
+      )}
+      {preset.icon === "flame" && (
+        <path
+          d="M50 28 C58 38, 63 46, 61 56 C59 64, 54 68, 50 68 C45 68, 39 63, 39 55 C39 48, 43 43, 46 39 C46 44, 49 46, 51 44 C53 41, 51 34, 50 28 Z"
+          fill={fg}
+        />
+      )}
+      {preset.icon === "laurel" && (
+        <g fill="none" stroke={fg} strokeWidth="2.4" strokeLinecap="round">
+          <path d="M36 62 C30 52, 32 39, 41 33" />
+          <path d="M64 62 C70 52, 68 39, 59 33" />
+          <path d="M42 52 L48 58 L60 42" strokeWidth="3.2" />
+          <path d="M42 66 Q50 71 58 66" />
+        </g>
+      )}
+      {preset.icon === "medal" && (
+        <g fill="none" stroke={fg} strokeWidth="2.4" strokeLinejoin="round">
+          <path d="M40 31 L46 44 H54 L60 31" />
+          <circle cx="50" cy="54" r="12" fill={fg} fillOpacity="0.22" />
+          <polygon points="50,47 52,52 57,52 53,55 54,60 50,57 46,60 47,55 43,52 48,52" fill={fg} stroke="none" />
+        </g>
+      )}
+      {preset.icon === "wax" && (
+        <g fill={fg}>
+          <circle cx="50" cy="50" r="15" fillOpacity="0.22" stroke={fg} strokeWidth="2.2" />
+          <text x="50" y="55" fontSize="14" fontWeight="900" textAnchor="middle" fontFamily="Cinzel, Georgia, serif">
+            R
+          </text>
+        </g>
+      )}
+      {preset.icon === "compass" && (
+        <g fill="none" stroke={fg} strokeWidth="2.2">
+          <circle cx="50" cy="50" r="15" />
+          <polygon points="50,36 54,50 50,64 46,50" fill={fg} />
+          <line x1="36" y1="50" x2="64" y2="50" />
+        </g>
+      )}
+      {preset.icon === "sun" && (
+        <g fill={fg} stroke={fg} strokeWidth="2.2" strokeLinecap="round">
+          <circle cx="50" cy="50" r="9" />
+          <line x1="50" y1="31" x2="50" y2="37" />
+          <line x1="50" y1="63" x2="50" y2="69" />
+          <line x1="31" y1="50" x2="37" y2="50" />
+          <line x1="63" y1="50" x2="69" y2="50" />
+          <line x1="37" y1="37" x2="41" y2="41" />
+          <line x1="59" y1="59" x2="63" y2="63" />
+          <line x1="63" y1="37" x2="59" y2="41" />
+          <line x1="41" y1="59" x2="37" y2="63" />
+        </g>
+      )}
+
+      <text
+        x="50"
+        y="82"
+        fill={fg}
+        fontSize="6.5"
+        fontWeight="900"
+        letterSpacing="1.6"
+        textAnchor="middle"
+        fontFamily="Cinzel, Georgia, serif"
+      >
+        {preset.bottomLabel}
+      </text>
+    </svg>
+  );
+}
+
+/**
+ * Self-contained colored stamp seal (colored shape backdrop + SVG artwork).
+ * Use this wherever a stamp is displayed standalone (popups, confirmations, badges).
+ */
+export function StampSeal({
+  preset,
+  className = "h-12 w-12",
+  graphicClassName = "h-10 w-10",
+}: {
+  preset: StampPreset;
+  className?: string;
+  graphicClassName?: string;
+}) {
+  return (
+    <div
+      style={{
+        backgroundColor: preset.bgColor,
+        color: preset.textColor,
+        ...getShapeClipStyle(preset.shape),
+      }}
+      className={`flex shrink-0 items-center justify-center ${className}`}
+    >
+      <StampPresetGraphic preset={preset} className={graphicClassName} />
+    </div>
+  );
+}
+
+export function StampPicker({
+  value,
+  onChange,
+  compact = false,
+}: {
+  value: string;
+  onChange: (stampId: string) => void;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={`grid gap-1.5 ${
+        compact
+          ? "grid-cols-5"
+          : "grid-cols-2 sm:grid-cols-5 lg:grid-cols-10"
+      }`}
+    >
+      {DEFAULT_STAMPS.map((preset) => {
+        const active = preset.id === value;
+        return (
+          <button
+            key={preset.id}
+            type="button"
+            onClick={() => onChange(preset.id)}
+            title={`${preset.name} — ${preset.description}`}
+            className={`group flex flex-col items-center justify-center gap-1.5 border px-1.5 py-2 text-center transition cursor-pointer ${
+              active
+                ? "border-[#16192C] bg-[#EFE6D2] ring-2 ring-[#C59B42] shadow-xs"
+                : "border-[#D8CBB8] bg-white hover:border-[#8A6923] hover:bg-[#FAF6EC]"
+            }`}
+          >
+            <div
+              style={{
+                backgroundColor: preset.bgColor,
+                color: preset.textColor,
+                ...getShapeClipStyle(preset.shape),
+              }}
+              className="flex h-10 w-10 shrink-0 items-center justify-center shadow-xs transition-transform group-hover:scale-105"
+            >
+              <StampPresetGraphic preset={preset} className="h-9 w-9" />
+            </div>
+            <span className="line-clamp-1 w-full text-[10px] font-bold leading-tight text-[#16192C]">
+              {preset.name}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export const RizalStampCircle = React.memo(function RizalStampCircle({
   taskNumber,
   title,
   category,
   status,
+  stampId,
+  stampedByName,
   isOverdue = false,
   showTitle = false,
   justStamped = false,
@@ -165,6 +412,8 @@ export function RizalStampCircle({
   const isStamped = status === "STAMPED";
   const isPending = status === "PENDING_REVIEW";
   const isRevision = status === "NEEDS_REVISION";
+  const stampPreset = getStampPreset(stampId);
+  const clipStyle = getShapeClipStyle(stampPreset.shape);
 
   const unstartedBg =
     taskNumber % 2 === 1
@@ -175,11 +424,15 @@ export function RizalStampCircle({
   const variation =
     STAMP_VARIATIONS[(taskNumber * 7 + 3) % STAMP_VARIATIONS.length];
 
+  const stampTitleHint = isStamped
+    ? ` • Stamp: ${stampPreset.name}${stampedByName ? ` by ${stampedByName}` : ""}`
+    : "";
+
   return (
     <button
       type="button"
       onClick={onClick}
-      title={`Task #${taskNumber}: ${title} (${QUEST_CATEGORY_LABELS[category]})`}
+      title={`Task #${taskNumber}: ${title} (${QUEST_CATEGORY_LABELS[category]})${stampTitleHint}`}
       className={`group relative flex flex-col items-center p-1.5 text-center transition-all cursor-pointer ${
         selected
           ? "bg-[#16192C]/10 ring-2 ring-[#16192C]"
@@ -231,18 +484,27 @@ export function RizalStampCircle({
             className="relative flex h-16 w-16 sm:h-[68px] sm:w-[68px] items-center justify-center"
           >
             <div
-              className={`relative flex h-full w-full items-center justify-center rounded-full bg-[#0B8F41] text-[#FAF6EC] shadow-[2px_3px_0_rgba(22,25,44,0.22)] ring-2 ring-[#086B30] transition-transform group-hover:scale-105 ${
+              style={{
+                backgroundColor: stampPreset.bgColor,
+                color: stampPreset.textColor,
+                boxShadow: `0 0 0 2px ${stampPreset.ringColor}, 2px 3px 0 rgba(22,25,44,0.22)`,
+                ...clipStyle,
+              }}
+              className={`relative flex h-full w-full items-center justify-center transition-transform group-hover:scale-105 ${
                 justStamped ? "animate-rubber-stamp" : "animate-stamp-press"
               }`}
             >
-              <RizalPisoStampGraphic className="h-[62px] w-[62px] sm:h-[64px] sm:w-[64px]" />
-              <span
-                style={{ transform: `rotate(${-variation.rotate}deg)` }}
-                className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full border border-[#FAF6EC] bg-[#16192C] font-mono text-[9px] font-bold text-[#D4AB50]"
-              >
-                {taskNumber}
-              </span>
+              <StampPresetGraphic
+                preset={stampPreset}
+                className="h-[62px] w-[62px] sm:h-[64px] sm:w-[64px]"
+              />
             </div>
+            <span
+              style={{ transform: `rotate(${-variation.rotate}deg)` }}
+              className="absolute -right-1 -top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full border border-[#FAF6EC] bg-[#16192C] font-mono text-[9px] font-bold text-[#D4AB50]"
+            >
+              {taskNumber}
+            </span>
           </div>
         ) : (
           <div
@@ -300,4 +562,4 @@ export function RizalStampCircle({
       )}
     </button>
   );
-}
+});

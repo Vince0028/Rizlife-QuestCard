@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BookOpen,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -14,7 +15,9 @@ import {
   Eye,
   Feather,
   FileSpreadsheet,
+  GraduationCap,
   KeyRound,
+  Laptop,
   Layers,
   Mail,
   Plus,
@@ -45,7 +48,15 @@ import {
   QuillInkwellWatermark,
 } from "./RizalArt";
 import { RizalQuestCardBoard } from "./RizalQuestCardBoard";
+import { StampPicker, StampSeal } from "./RizalStampCircle";
 import { StampCelebrationOverlay } from "./StampCelebrationOverlay";
+import {
+  CARD_THEME_PRESETS,
+  DEFAULT_STAMPS,
+  DEFAULT_STAMP_ID,
+  getCardThemePreset,
+  getStampPreset,
+} from "../quest-card-presets";
 import { StatusBadge } from "./StatusBadge";
 import { apiFetch } from "./api-fetch";
 import { TemporaryPasswordDialog, type IssuedCredential } from "./TemporaryPasswordDialog";
@@ -146,6 +157,7 @@ export function TeacherWorkspace({
     visible: boolean;
     taskNumber?: number;
     studentName?: string;
+    stampId?: string;
   }>({ visible: false });
   const [recentlyStampedKey, setRecentlyStampedKey] = useState<string | null>(null);
   const [recentlyUnstampedKey, setRecentlyUnstampedKey] = useState<string | null>(
@@ -169,6 +181,19 @@ export function TeacherWorkspace({
   const [stampCardFeedback, setStampCardFeedback] = useState("");
   const [stampCardUrl, setStampCardUrl] = useState("");
   const [, setStampCardBusy] = useState(false);
+
+  // Multi-Quest Card & 10 Default Stamps state
+  const [activeQuestCardId, setActiveQuestCardId] = useState<string>("");
+  const [selectedStampId, setSelectedStampId] = useState<string>(DEFAULT_STAMP_ID);
+  const [showStampPalette, setShowStampPalette] = useState(false);
+  const [showCreateCardModal, setShowCreateCardModal] = useState(false);
+  const [newCardTitle, setNewCardTitle] = useState("");
+  const [newCardSubtitle, setNewCardSubtitle] = useState("Life and Works of Rizal");
+  const [newCardDesc, setNewCardDesc] = useState("");
+  const [newCardStampId, setNewCardStampId] = useState<string>(DEFAULT_STAMP_ID);
+  const [newCardThemeId, setNewCardThemeId] = useState<string>("heritage-parchment");
+  const [newCardIsDefault, setNewCardIsDefault] = useState(false);
+  const [createCardBusy, setCreateCardBusy] = useState(false);
 
   const [trackerSearch, setTrackerSearch] = useState("");
   const [trackerCourseFilter, setTrackerCourseFilter] = useState("ALL");
@@ -289,6 +314,7 @@ export function TeacherWorkspace({
     highlightText?: string | null;
     confirmLabel: string;
     variant: "danger" | "warning" | "primary";
+    customIcon?: React.ReactNode;
     onConfirm: () => Promise<void>;
   } | null>(null);
 
@@ -299,6 +325,7 @@ export function TeacherWorkspace({
       highlightText?: string | null;
       confirmLabel: string;
       variant: "danger" | "warning" | "primary";
+      customIcon?: React.ReactNode;
       onConfirm: () => Promise<void>;
     }) => {
       setConfirmState(cfg);
@@ -343,10 +370,16 @@ export function TeacherWorkspace({
   }
 
   const triggerStampAnimation = useCallback(
-    (studentId: string, questId: string, taskNumber: number, studentName: string) => {
+    (
+      studentId: string,
+      questId: string,
+      taskNumber: number,
+      studentName: string,
+      stampId?: string
+    ) => {
       setRecentlyUnstampedKey(null);
       setRecentlyStampedKey(`${studentId}:${questId}`);
-      setStampOverlay({ visible: true, taskNumber, studentName });
+      setStampOverlay({ visible: true, taskNumber, studentName, stampId });
       setTimeout(() => {
         setStampOverlay({ visible: false });
       }, 1050);
@@ -624,6 +657,87 @@ export function TeacherWorkspace({
     return workspace.students.find((s) => s.id === stampCardStudentId) ?? null;
   }, [workspace, stampCardStudentId]);
 
+  const activeQuestCard = useMemo(() => {
+    const cards = workspace?.questCards ?? [];
+    if (cards.length === 0) return null;
+    return (
+      cards.find((c) => c.id === activeQuestCardId) ??
+      cards.find((c) => c.isDefault) ??
+      cards[0]
+    );
+  }, [workspace, activeQuestCardId]);
+
+  const activeCardQuests = useMemo(() => {
+    if (!workspace) return [];
+    if (!activeQuestCard) return workspace.quests;
+    if (activeQuestCard.isDefault) {
+      return workspace.quests.filter(
+        (q) => !q.questCardId || q.questCardId === activeQuestCard.id
+      );
+    }
+    return workspace.quests.filter((q) => q.questCardId === activeQuestCard.id);
+  }, [workspace, activeQuestCard]);
+
+  async function handleCreateQuestCard(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedSectionId) return;
+    setCreateCardBusy(true);
+    try {
+      const res = await apiFetch(`${apiBase}/quest-cards`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sectionId: selectedSectionId,
+          title: newCardTitle,
+          subtitle: newCardSubtitle,
+          description: newCardDesc || null,
+          defaultStampId: newCardStampId,
+          themePreset: newCardThemeId,
+          isDefault: newCardIsDefault,
+        }),
+      });
+      const data = res.data;
+      if (!res.ok) {
+        showToast("err", data.error || "Could not create quest card.");
+        return;
+      }
+      setShowCreateCardModal(false);
+      setNewCardTitle("");
+      setNewCardDesc("");
+      setNewCardIsDefault(false);
+      if (data.questCard?.id) {
+        setActiveQuestCardId(data.questCard.id);
+        setSelectedStampId(data.questCard.defaultStampId || DEFAULT_STAMP_ID);
+      }
+      await loadWorkspace(selectedSectionId);
+      showToast("ok", `Created quest card "${data.questCard?.title || newCardTitle}".`);
+    } finally {
+      setCreateCardBusy(false);
+    }
+  }
+
+  function handleDeleteQuestCard(cardId: string, cardTitle: string) {
+    askConfirm({
+      title: `Delete Quest Card "${cardTitle}"?`,
+      description:
+        "This removes this quest card. Tasks assigned to it will remain in the section.",
+      confirmLabel: "Delete Quest Card",
+      variant: "danger",
+      onConfirm: async () => {
+        const res = await apiFetch(`${apiBase}/quest-cards/${cardId}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          showToast("err", res.data?.error || "Could not delete quest card.");
+          return;
+        }
+        setActiveQuestCardId("");
+        await loadWorkspace(selectedSectionId);
+        showToast("ok", `Deleted quest card "${cardTitle}".`);
+      },
+    });
+  }
+
   const filteredStampCardStudents = useMemo(() => {
     if (!workspace) return [];
     const q = stampCardSearch.trim().toLowerCase();
@@ -663,7 +777,8 @@ export function TeacherWorkspace({
       questId: string,
       studentId: string,
       nextStatus: SubmissionStatusValue,
-      feedback: string
+      feedback: string,
+      appliedStampId?: string | null
     ) => {
       const nowIso = new Date().toISOString();
       setWorkspace((prev) => {
@@ -675,6 +790,10 @@ export function TeacherWorkspace({
               ? {
                 ...s,
                 status: nextStatus,
+                stampId:
+                  nextStatus === "STAMPED"
+                    ? appliedStampId ?? s.stampId ?? selectedStampId
+                    : null,
                 teacherFeedback: feedback || s.teacherFeedback,
                 stampedAt: nextStatus === "STAMPED" ? nowIso : null,
               }
@@ -683,7 +802,7 @@ export function TeacherWorkspace({
         };
       });
     },
-    []
+    [selectedStampId]
   );
 
   function requestQueueReview(
@@ -692,12 +811,16 @@ export function TeacherWorkspace({
   ) {
     if (action === "STAMP") {
       if (sub.status === "STAMPED") return;
+      const stampPreset = getStampPreset(selectedStampId);
       askConfirm({
         title: `Approve & Stamp Task #${sub.quest.taskNumber}?`,
-        description: `This stamps ${sub.student.lastName}, ${sub.student.firstName}'s Quest Card for this task.`,
+        description: `Applies the "${stampPreset.name}" stamp to ${sub.student.lastName}, ${sub.student.firstName}'s Quest Card.`,
         highlightText: `Task #${sub.quest.taskNumber}: ${sub.quest.title}`,
-        confirmLabel: "Yes, Stamp Quest!",
+        confirmLabel: `Apply ${stampPreset.name}`,
         variant: "primary",
+        customIcon: (
+          <StampSeal preset={stampPreset} className="h-12 w-12" graphicClassName="h-10 w-10" />
+        ),
         onConfirm: async () => {
           await executeQueueReview(sub, "STAMP");
         },
@@ -731,6 +854,7 @@ export function TeacherWorkspace({
           questId: sub.questId,
           studentId: sub.studentId,
           action,
+          stampId: action === "STAMP" ? selectedStampId : undefined,
           teacherFeedback: feedbackText,
         }),
       });
@@ -742,14 +866,16 @@ export function TeacherWorkspace({
           sub.questId,
           sub.studentId,
           action === "STAMP" ? "STAMPED" : "NEEDS_REVISION",
-          feedbackText
+          feedbackText,
+          action === "STAMP" ? selectedStampId : null
         );
         if (action === "STAMP") {
           triggerStampAnimation(
             sub.studentId,
             sub.questId,
             sub.quest.taskNumber,
-            `${sub.student.lastName}, ${sub.student.firstName}`
+            `${sub.student.lastName}, ${sub.student.firstName}`,
+            selectedStampId
           );
           showToast(
             "ok",
@@ -780,7 +906,7 @@ export function TeacherWorkspace({
     if (action === "RESET") {
       askConfirm({
         title: `Clear Stamp on Task #${stampCardQuest.taskNumber}?`,
-        description: `This removes the green stamp from ${activeStampCardStudent.lastName}, ${activeStampCardStudent.firstName}'s Quest Card and resets the task to Not Started.`,
+        description: `This removes the stamp from ${activeStampCardStudent.lastName}, ${activeStampCardStudent.firstName}'s Quest Card and resets the task to Not Started.`,
         highlightText: `Task #${stampCardQuest.taskNumber}: ${stampCardQuest.title}`,
         confirmLabel: "Yes, Clear Stamp",
         variant: "danger",
@@ -806,6 +932,7 @@ export function TeacherWorkspace({
           questId: stampCardQuest.id,
           studentId: activeStampCardStudent.id,
           action,
+          stampId: action === "STAMP" ? selectedStampId : undefined,
           teacherFeedback: stampCardFeedback,
           submissionUrl: stampCardUrl,
         }),
@@ -820,7 +947,8 @@ export function TeacherWorkspace({
           activeStampCardStudent.id,
           stampCardQuest.id,
           stampCardQuest.taskNumber,
-          `${activeStampCardStudent.lastName}, ${activeStampCardStudent.firstName}`
+          `${activeStampCardStudent.lastName}, ${activeStampCardStudent.firstName}`,
+          selectedStampId
         );
         showToast(
           "ok",
@@ -850,12 +978,16 @@ export function TeacherWorkspace({
     if (!cellDrawer) return;
     if (action === "STAMP") {
       if (cellDrawer.submission?.status === "STAMPED") return;
+      const stampPreset = getStampPreset(selectedStampId);
       askConfirm({
         title: `Approve & Stamp Task #${cellDrawer.quest.taskNumber}?`,
-        description: `This stamps ${cellDrawer.student.lastName}, ${cellDrawer.student.firstName}'s Quest Card for this task.`,
+        description: `Applies the "${stampPreset.name}" stamp to ${cellDrawer.student.lastName}, ${cellDrawer.student.firstName}'s Quest Card.`,
         highlightText: `Task #${cellDrawer.quest.taskNumber}: ${cellDrawer.quest.title}`,
-        confirmLabel: "Yes, Stamp Quest!",
+        confirmLabel: `Apply ${stampPreset.name}`,
         variant: "primary",
+        customIcon: (
+          <StampSeal preset={stampPreset} className="h-12 w-12" graphicClassName="h-10 w-10" />
+        ),
         onConfirm: async () => {
           await executeCellAction("STAMP");
         },
@@ -903,6 +1035,7 @@ export function TeacherWorkspace({
           questId: targetQuest.id,
           studentId: targetStudent.id,
           action,
+          stampId: action === "STAMP" ? selectedStampId : undefined,
           teacherFeedback: feedbackText,
           submissionUrl: cellUrl,
         }),
@@ -921,16 +1054,21 @@ export function TeacherWorkspace({
           : action === "NEEDS_REVISION"
             ? "NEEDS_REVISION"
             : "NOT_STARTED",
-        feedbackText
+        feedbackText,
+        action === "STAMP" ? selectedStampId : null
       );
       if (action === "STAMP") {
         triggerStampAnimation(
           targetStudent.id,
           targetQuest.id,
           targetQuest.taskNumber,
-          `${targetStudent.lastName}, ${targetStudent.firstName}`
+          `${targetStudent.lastName}, ${targetStudent.firstName}`,
+          selectedStampId
         );
-        showToast("ok", "Quest stamped! Student's QuestCard is now emerald green.");
+        showToast(
+          "ok",
+          `Stamped Task #${targetQuest.taskNumber} with ${getStampPreset(selectedStampId).name}!`
+        );
       } else if (action === "NEEDS_REVISION") {
         if (cellDrawer.submission?.status === "STAMPED") {
           triggerUnstampAnimation(targetStudent.id, targetQuest.id);
@@ -1626,6 +1764,7 @@ export function TeacherWorkspace({
         visible={stampOverlay.visible}
         taskNumber={stampOverlay.taskNumber}
         studentName={stampOverlay.studentName}
+        stampId={stampOverlay.stampId}
       />
 
       {banner && (
@@ -1694,7 +1833,7 @@ export function TeacherWorkspace({
                 },
                 {
                   key: "tracker" as const,
-                  label: "Excel Tracker",
+                  label: "Task Tracker",
                   icon: FileSpreadsheet,
                 },
                 {
@@ -1732,9 +1871,26 @@ export function TeacherWorkspace({
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-2.5">
               <QuillInkwellWatermark className="h-9 w-9" />
-              <h2 className="font-display text-xl font-bold text-[#16192C]">
-                Check Student Work
-              </h2>
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#16192C]">
+                  Check Student Work
+                </h2>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#5E5246]">
+                  <span>Active Stamp:</span>
+                  <select
+                    aria-label="Active stamp for Check Work"
+                    value={selectedStampId}
+                    onChange={(e) => setSelectedStampId(e.target.value)}
+                    className="folio-input px-2 py-0.5 text-[11px] font-bold text-[#16192C]"
+                  >
+                    {DEFAULT_STAMPS.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1953,52 +2109,136 @@ export function TeacherWorkspace({
       {/* TAB 2: INTERACTIVE STAMP A QUEST CARD */}
       {workspace && activeTab === "stampcard" && (
         <div className="space-y-4">
-          <div className="folio-panel px-4 py-3">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <h2 className="font-display text-lg font-bold text-[#16192C]">
-                Stamp a Quest Card
-              </h2>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#5E5246]" />
-                  <input
-                    type="text"
-                    placeholder="Find student..."
-                    value={stampCardSearch}
-                    onChange={(e) => setStampCardSearch(e.target.value)}
-                    className="folio-input py-1.5 pl-8 pr-3 text-xs"
-                  />
-                </div>
+          <div className="folio-panel p-4 space-y-3">
+            {/* Row 1: Title, Card Switcher & Primary Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="font-display text-lg font-bold text-[#16192C]">
+                  Stamp a Quest Card
+                </h2>
+                <span className="hidden h-4 w-px bg-[#C6B393] sm:inline-block" />
                 <select
-                  value={stampCardStudentId}
+                  aria-label="Active Quest Card"
+                  value={activeQuestCard?.id ?? ""}
                   onChange={(e) => {
-                    setStampCardStudentId(e.target.value);
-                    setStampCardQuest(null);
+                    const nextId = e.target.value;
+                    setActiveQuestCardId(nextId);
+                    const found = workspace.questCards?.find((c) => c.id === nextId);
+                    if (found?.defaultStampId) setSelectedStampId(found.defaultStampId);
                   }}
-                  className="folio-input px-3 py-1.5 text-xs font-bold"
+                  className="folio-input px-2.5 py-1.5 text-xs font-bold"
                 >
-                  {filteredStampCardStudents.map((st) => {
-                    const pCount = pendingCountByStudent.get(st.id) ?? 0;
-                    return (
-                      <option key={st.id} value={st.id}>
-                        {st.lastName}, {st.firstName}{" "}
-                        {pCount > 0 ? `(${pCount} waiting)` : ""}
-                      </option>
-                    );
-                  })}
+                  {(workspace.questCards ?? []).map((card) => (
+                    <option key={card.id} value={card.id}>
+                      {card.title}
+                      {card.isDefault ? " (Default)" : ""}
+                    </option>
+                  ))}
                 </select>
-                {activeStampCardStudent &&
-                  renderNotifyStudentButton(activeStampCardStudent, "normal")}
                 <button
                   type="button"
-                  onClick={() => void loadWorkspace(selectedSectionId)}
-                  className="btn-heritage-paper px-3 py-1.5 text-xs"
+                  onClick={() => {
+                    setNewCardTitle("");
+                    setNewCardSubtitle(workspace.section.name || "Life and Works of Rizal");
+                    setNewCardDesc("");
+                    setNewCardStampId(DEFAULT_STAMP_ID);
+                    setNewCardThemeId("heritage-parchment");
+                    setNewCardIsDefault(false);
+                    setShowCreateCardModal(true);
+                  }}
+                  className="btn-heritage-primary px-3 py-1.5 text-xs"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-                  Refresh
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Quest Card
                 </button>
+                {activeQuestCard && !activeQuestCard.isDefault && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleDeleteQuestCard(activeQuestCard.id, activeQuestCard.title)
+                    }
+                    className="btn-heritage-paper px-2 py-1.5 text-xs text-[#A92B2C]"
+                    title="Delete this custom quest card"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStampPalette((prev) => !prev)}
+                  className={
+                    showStampPalette
+                      ? "btn-heritage-ink px-3 py-1.5 text-xs"
+                      : "btn-heritage-paper px-3 py-1.5 text-xs"
+                  }
+                >
+                  <span
+                    style={{ backgroundColor: getStampPreset(selectedStampId).bgColor }}
+                    className="h-2.5 w-2.5 rounded-full border border-white/70"
+                  />
+                  <span>
+                    Stamp: {getStampPreset(selectedStampId).name} ({DEFAULT_STAMPS.length})
+                  </span>
+                </button>
+                {activeStampCardStudent &&
+                  renderNotifyStudentButton(activeStampCardStudent, "normal")}
               </div>
             </div>
+
+            {/* Row 2: Clean Student Selector Strip */}
+            <div className="flex flex-col gap-2 border border-[#DFD2B8] bg-[#FAF6EC] px-3 py-2 sm:flex-row sm:items-center">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#5E5246] shrink-0">
+                Student:
+              </span>
+              <div className="relative sm:w-56">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#5E5246]" />
+                <input
+                  type="text"
+                  placeholder="Filter student name or ID..."
+                  value={stampCardSearch}
+                  onChange={(e) => setStampCardSearch(e.target.value)}
+                  className="folio-input w-full py-1.5 pl-8 pr-3 text-xs"
+                />
+              </div>
+              <select
+                value={stampCardStudentId}
+                onChange={(e) => {
+                  setStampCardStudentId(e.target.value);
+                  setStampCardQuest(null);
+                }}
+                className="folio-input flex-1 px-3 py-1.5 text-xs font-bold"
+              >
+                {filteredStampCardStudents.map((st) => {
+                  const pCount = pendingCountByStudent.get(st.id) ?? 0;
+                  return (
+                    <option key={st.id} value={st.id}>
+                      {st.lastName}, {st.firstName}
+                      {st.studentId ? ` (${st.studentId})` : ""}
+                      {pCount > 0 ? ` — ${pCount} waiting` : ""}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            {/* Collapsible 10-Stamp Rack */}
+            {showStampPalette && (
+              <div className="border-t border-[#DFD2B8] pt-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5E5246]">
+                  <span>
+                    <strong>Stamp Library (10 Default Stamps):</strong> Pick the stamp
+                    seal applied when approving student work.
+                  </span>
+                  <span className="font-mono font-bold text-[#16192C]">
+                    Active: {getStampPreset(selectedStampId).name}
+                  </span>
+                </div>
+                <StampPicker value={selectedStampId} onChange={setSelectedStampId} />
+              </div>
+            )}
           </div>
 
           {activeStampCardStudent ? (
@@ -2011,13 +2251,26 @@ export function TeacherWorkspace({
               courseCode={activeStampCardStudent.courseCode}
               sectionCode={workspace.section.code}
               term={workspace.section.term}
-              quests={workspace.quests}
+              cardTitle={activeQuestCard?.title ?? "QUEST CARD"}
+              cardSubtitle={activeQuestCard?.subtitle ?? "Life and Works of Rizal"}
+              defaultStampId={activeQuestCard?.defaultStampId ?? selectedStampId}
+              customization={getCardThemePreset(activeQuestCard?.themePreset)}
+              quests={activeCardQuests}
               statusByQuestId={
                 new Map(
-                  workspace.quests.map((q) => [
+                  activeCardQuests.map((q) => [
                     q.id,
                     submissionMap.get(`${activeStampCardStudent.id}:${q.id}`)
                       ?.status ?? "NOT_STARTED",
+                  ])
+                )
+              }
+              stampIdByQuestId={
+                new Map(
+                  activeCardQuests.map((q) => [
+                    q.id,
+                    submissionMap.get(`${activeStampCardStudent.id}:${q.id}`)
+                      ?.stampId ?? null,
                   ])
                 )
               }
@@ -2671,9 +2924,10 @@ export function TeacherWorkspace({
                 <button
                   type="button"
                   onClick={() => setShowBatchAssignModal(true)}
-                  className="btn-heritage-primary px-3.5 py-1.5 text-xs animate-pulse font-bold"
+                  className="btn-heritage-ink px-3.5 py-1.5 text-xs"
                 >
-                  Assign Track / Module ({selectedStudentIdsForTrack.length})
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  Assign Track ({selectedStudentIdsForTrack.length})
                 </button>
               )}
               <button
@@ -2765,23 +3019,33 @@ export function TeacherWorkspace({
                     <td className="px-3 py-2 font-mono text-[11px]">{st.email}</td>
                     <td className="px-3 py-2">
                       {st.finalsTrack === "SYSTEM" ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-[#E0E7FF] px-2 py-0.5 font-sans text-[11px] font-semibold text-[#3730A3] border border-[#C7D2FE]">
-                          💻 Creating System
+                        <span className="inline-flex items-center gap-1.5 border border-[#16192C] bg-[#EEF1F8] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#16192C]">
+                          <Laptop className="h-3 w-3 shrink-0" />
+                          System Project
                         </span>
                       ) : st.finalsTrack === "OPENLEARNING_MODULE" ? (
-                        <div className="flex flex-col gap-0.5">
-                          <span className="inline-flex items-center gap-1 rounded bg-[#FEF3C7] px-2 py-0.5 font-sans text-[11px] font-semibold text-[#92400E] border border-[#FDE68A]">
-                            📖 OpenLearning Module
+                        <div className="flex flex-col items-start gap-0.5">
+                          <span className="inline-flex items-center gap-1.5 border border-[#8A6923] bg-[#FDF6E3] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#784F0F]">
+                            <BookOpen className="h-3 w-3 shrink-0" />
+                            OpenLearning
                           </span>
-                          {st.assignedModuleTitle && (
-                            <span className="font-mono text-[10px] text-[#5E5246] truncate max-w-[200px]" title={st.assignedModuleTitle}>
+                          {st.assignedModuleTitle ? (
+                            <span
+                              className="max-w-[200px] truncate text-[11px] font-medium text-[#5E5246]"
+                              title={st.assignedModuleTitle}
+                            >
                               {st.assignedModuleTitle}
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[10px] italic text-[#8A6923]">
+                              Awaiting module
                             </span>
                           )}
                         </div>
                       ) : (
-                        <span className="inline-flex items-center rounded bg-[#F3F4F6] px-2 py-0.5 font-sans text-[11px] text-[#6B7280] border border-[#E5E7EB]">
-                          ⏳ Undecided
+                        <span className="inline-flex items-center gap-1.5 border border-[#C6B393] bg-[#FAF6EC] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#5E5246]">
+                          <Clock className="h-3 w-3 shrink-0" />
+                          Pending
                         </span>
                       )}
                     </td>
@@ -3183,9 +3447,21 @@ export function TeacherWorkspace({
 
                           {cellDrawer.submission?.status === "STAMPED" ? (
                             <div className="space-y-3 pt-1">
-                              <div className="flex items-center justify-center gap-2 border-2 border-[#0E8F47] bg-[#DCFCE7] px-3 py-2.5 text-xs font-bold text-[#09592C]">
-                                <CheckCircle2 className="h-4 w-4 text-[#0E8F47]" />
-                                Already Verified &amp; Stamped
+                              <div className="flex items-center gap-3 border border-[#0E8F47] border-l-4 bg-[#DCFCE7] px-3.5 py-2.5 text-xs text-[#09592C]">
+                                <StampSeal
+                                  preset={getStampPreset(cellDrawer.submission.stampId)}
+                                  className="h-11 w-11"
+                                  graphicClassName="h-9 w-9"
+                                />
+                                <div>
+                                  <div className="font-bold">
+                                    Verified &amp; Stamped —{" "}
+                                    {getStampPreset(cellDrawer.submission.stampId).name}
+                                  </div>
+                                  <div className="text-[11px] text-[#14532D]/80">
+                                    This stamp is visible on the student&apos;s Quest Card.
+                                  </div>
+                                </div>
                               </div>
                               <div className="grid grid-cols-2 gap-2">
                                 <button
@@ -3207,7 +3483,17 @@ export function TeacherWorkspace({
                               </div>
                             </div>
                           ) : (
-                            <div className="flex flex-col gap-2 pt-1">
+                            <div className="flex flex-col gap-3 pt-1">
+                              <div>
+                                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                                  Choose Stamp ({getStampPreset(selectedStampId).name})
+                                </label>
+                                <StampPicker
+                                  value={selectedStampId}
+                                  onChange={setSelectedStampId}
+                                  compact
+                                />
+                              </div>
                               <button
                                 type="button"
                                 disabled={cellBusy}
@@ -3215,7 +3501,7 @@ export function TeacherWorkspace({
                                 className="btn-heritage-primary w-full py-3 text-sm"
                               >
                                 <Feather className="h-4 w-4" />
-                                Approve &amp; Stamp Quest!
+                                Approve &amp; Apply {getStampPreset(selectedStampId).name}!
                               </button>
                               <button
                                 type="button"
@@ -3614,9 +3900,10 @@ export function TeacherWorkspace({
                 </div>
 
                 {/* FINALS TRACK CONFIGURATION */}
-                <div className="rounded border border-[#D4AB50] bg-[#FFFBEB] p-3 space-y-2.5">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#92400E]">
-                    Finals Capstone Track Assignment
+                <div className="border border-[#C6B393] border-l-4 border-l-[#8A6923] bg-[#FAF6EC] p-3.5 space-y-2.5">
+                  <label className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#16192C]">
+                    <GraduationCap className="h-3.5 w-3.5 text-[#8A6923]" />
+                    Finals Capstone Track
                   </label>
                   <div>
                     <select
@@ -3635,17 +3922,17 @@ export function TeacherWorkspace({
                       }}
                       className="folio-input w-full px-3 py-2 text-xs font-semibold"
                     >
-                      <option value="UNDECIDED">⏳ Undecided / Pending Selection</option>
-                      <option value="SYSTEM">💻 Creating a System (Software/App Track)</option>
-                      <option value="OPENLEARNING_MODULE">📖 OpenLearning Module Track</option>
+                      <option value="UNDECIDED">Pending / Undecided</option>
+                      <option value="SYSTEM">Option A — System Project (Software / App)</option>
+                      <option value="OPENLEARNING_MODULE">Option B — OpenLearning Module</option>
                     </select>
                   </div>
 
                   {editStuFinalsTrack === "OPENLEARNING_MODULE" && (
-                    <div className="space-y-2 border-t border-[#FDE68A] pt-2">
+                    <div className="space-y-2.5 border-t border-[#D6C6AA] pt-2.5">
                       <div>
-                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                          Select Preset Module
+                        <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                          Preset Module
                         </label>
                         <select
                           value={editStuPresetModule}
@@ -3665,13 +3952,13 @@ export function TeacherWorkspace({
                               {m.title}
                             </option>
                           ))}
-                          <option value="custom">-- Custom / Other Module --</option>
+                          <option value="custom">Custom / Other Module</option>
                         </select>
                       </div>
 
                       <div>
-                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                          Module Title / Name
+                        <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                          Module Title
                         </label>
                         <input
                           required={editStuFinalsTrack === "OPENLEARNING_MODULE"}
@@ -3683,7 +3970,7 @@ export function TeacherWorkspace({
                       </div>
 
                       <div>
-                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                        <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
                           Direct OpenLearning URL (Optional)
                         </label>
                         <input
@@ -3792,19 +4079,19 @@ export function TeacherWorkspace({
                       }
                     }
                   }}
-                  className="folio-input w-full px-3 py-2 text-sm font-semibold"
+                  className="folio-input w-full px-3 py-2 text-xs font-semibold"
                 >
-                  <option value="OPENLEARNING_MODULE">📖 OpenLearning Module Track</option>
-                  <option value="SYSTEM">💻 Creating a System (Software/App Track)</option>
-                  <option value="UNDECIDED">⏳ Reset to Undecided / Pending Selection</option>
+                  <option value="OPENLEARNING_MODULE">Option B — OpenLearning Module</option>
+                  <option value="SYSTEM">Option A — System Project (Software / App)</option>
+                  <option value="UNDECIDED">Reset to Pending / Undecided</option>
                 </select>
               </div>
 
               {batchFinalsTrack === "OPENLEARNING_MODULE" && (
-                <div className="rounded border border-[#D4AB50] bg-[#FFFBEB] p-3 space-y-3">
+                <div className="border border-[#C6B393] border-l-4 border-l-[#8A6923] bg-[#FAF6EC] p-3.5 space-y-3">
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                      Choose Preset Module
+                    <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                      Preset Module
                     </label>
                     <select
                       value={batchPresetModule}
@@ -3824,13 +4111,13 @@ export function TeacherWorkspace({
                           {m.title}
                         </option>
                       ))}
-                      <option value="custom">-- Custom / Other Module --</option>
+                      <option value="custom">Custom / Other Module</option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                      Module Title / Name
+                    <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                      Module Title
                     </label>
                     <input
                       required
@@ -3842,7 +4129,7 @@ export function TeacherWorkspace({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                    <label className="mb-1 block font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
                       Direct OpenLearning URL (Optional)
                     </label>
                     <input
@@ -3874,6 +4161,206 @@ export function TeacherWorkspace({
             </form>
           </ModalDrawer>
 
+          {/* CREATE / ADD QUEST CARD MODAL WITH LIVE PREVIEW */}
+          <ModalDrawer
+            open={showCreateCardModal}
+            onClose={() => setShowCreateCardModal(false)}
+            subtitle={workspace?.section.code}
+            title="Create / Add Quest Card"
+            maxWidthClass="max-w-4xl"
+            centered
+          >
+            <form onSubmit={handleCreateQuestCard} className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Card Title
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g. FINALS QUEST CARD"
+                    value={newCardTitle}
+                    onChange={(e) => setNewCardTitle(e.target.value)}
+                    className="folio-input w-full px-3 py-2 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Card Subtitle
+                  </label>
+                  <input
+                    required
+                    placeholder="e.g. Life and Works of Rizal"
+                    value={newCardSubtitle}
+                    onChange={(e) => setNewCardSubtitle(e.target.value)}
+                    className="folio-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Description (Optional)
+                </label>
+                <input
+                  placeholder="Short note describing this quest card..."
+                  value={newCardDesc}
+                  onChange={(e) => setNewCardDesc(e.target.value)}
+                  className="folio-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Card Theme Preset
+                </label>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {CARD_THEME_PRESETS.map((tp) => {
+                    const active = tp.id === newCardThemeId;
+                    return (
+                      <button
+                        key={tp.id}
+                        type="button"
+                        onClick={() => setNewCardThemeId(tp.id)}
+                        className={`flex items-center gap-2 border p-2 text-left text-xs transition cursor-pointer ${
+                          active
+                            ? "border-[#16192C] bg-[#EFE6D2] ring-2 ring-[#C59B42]"
+                            : "border-[#C6B393] bg-white hover:bg-[#FAF6EC]"
+                        }`}
+                      >
+                        <span
+                          style={{
+                            backgroundColor: tp.outerBgColor,
+                            borderColor: tp.accentColor,
+                          }}
+                          className="h-5 w-5 shrink-0 rounded-full border-2"
+                        />
+                        <span className="truncate font-bold text-[#16192C]">
+                          {tp.name}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Default Stamp ({getStampPreset(newCardStampId).name})
+                </label>
+                <StampPicker
+                  value={newCardStampId}
+                  onChange={setNewCardStampId}
+                  compact
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#16192C] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newCardIsDefault}
+                  onChange={(e) => setNewCardIsDefault(e.target.checked)}
+                  className="h-4 w-4 accent-[#0E8F47]"
+                />
+                Set as default Quest Card for {workspace?.section.code}
+              </label>
+
+              {/* Real-time Live Preview */}
+              <div className="space-y-2 border-t border-[#C6B393] pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Live Card Preview
+                  </span>
+                  <span className="font-mono text-[10px] text-[#7A6B5D]">
+                    Default Stamp: {getStampPreset(newCardStampId).name}
+                  </span>
+                </div>
+                <RizalQuestCardBoard
+                  previewMode
+                  studentName="Dela Cruz, Juan Miguel"
+                  studentNumber="2099-000001"
+                  courseCode="BSIT"
+                  sectionCode={workspace?.section.code ?? "BSIT241"}
+                  term={workspace?.section.term ?? "Term 2 AY 2026-2027"}
+                  cardTitle={newCardTitle.trim() || "QUEST CARD"}
+                  cardSubtitle={newCardSubtitle.trim() || "Life and Works of Rizal"}
+                  defaultStampId={newCardStampId}
+                  customization={getCardThemePreset(newCardThemeId)}
+                  quests={[
+                    {
+                      id: "preview_1",
+                      taskNumber: 1,
+                      title: "Sample Stamped Task",
+                      category: "SELF_PACED",
+                      deadline: null,
+                    },
+                    {
+                      id: "preview_2",
+                      taskNumber: 2,
+                      title: "Sample Stamped Task 2",
+                      category: "REFLECTION",
+                      deadline: null,
+                    },
+                    {
+                      id: "preview_3",
+                      taskNumber: 3,
+                      title: "Sample Waiting Task",
+                      category: "CREATIVE_OUTPUT",
+                      deadline: null,
+                    },
+                    {
+                      id: "preview_4",
+                      taskNumber: 4,
+                      title: "Sample Open Task",
+                      category: "SELF_PACED",
+                      deadline: null,
+                    },
+                    {
+                      id: "preview_5",
+                      taskNumber: 5,
+                      title: "Sample Open Task 2",
+                      category: "SELF_PACED",
+                      deadline: null,
+                    },
+                  ]}
+                  statusByQuestId={
+                    new Map([
+                      ["preview_1", "STAMPED"],
+                      ["preview_2", "STAMPED"],
+                      ["preview_3", "PENDING_REVIEW"],
+                      ["preview_4", "NOT_STARTED"],
+                      ["preview_5", "NOT_STARTED"],
+                    ])
+                  }
+                  stampIdByQuestId={
+                    new Map([
+                      ["preview_1", newCardStampId],
+                      ["preview_2", newCardStampId],
+                    ])
+                  }
+                  onSelectQuest={() => {}}
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateCardModal(false)}
+                  className="btn-heritage-paper flex-1 py-2 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={createCardBusy || !newCardTitle.trim()}
+                  className="btn-heritage-primary flex-1 py-2 text-xs font-bold disabled:opacity-50"
+                >
+                  {createCardBusy ? "Creating..." : "Create Quest Card"}
+                </button>
+              </div>
+            </form>
+          </ModalDrawer>
+
           <TemporaryPasswordDialog
             credentials={issuedCredentials}
             onClose={() => setIssuedCredentials(null)}
@@ -3894,6 +4381,7 @@ export function TeacherWorkspace({
             highlightText={confirmState?.highlightText}
             confirmLabel={confirmState?.confirmLabel || "Confirm"}
             variant={confirmState?.variant || "primary"}
+            customIcon={confirmState?.customIcon}
           />
         </div>
         );

@@ -56,7 +56,10 @@ export function createPortalMiddleware(
       return NextResponse.json({ error: "Cross-site request blocked." }, { status: 403 });
     }
 
-    if (publicPrefixes.some((prefix) => pathname.startsWith(prefix))) {
+    if (
+      publicPrefixes.some((prefix) => pathname.startsWith(prefix)) ||
+      (SAFE_METHODS.has(req.method) && /\.(?:png|jpe?g|webp|svg|ico)$/i.test(pathname))
+    ) {
       return NextResponse.next();
     }
 

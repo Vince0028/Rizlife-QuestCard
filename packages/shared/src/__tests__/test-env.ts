@@ -6,6 +6,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+// Prisma Client auto-loads `.env` the first time it is imported; load it first
+// so the deletions below stick for the rest of the verification suite.
+import "@prisma/client";
 
 for (const key of [
   "DATABASE_URL",

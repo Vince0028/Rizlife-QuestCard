@@ -4,6 +4,10 @@ import React, { useState } from "react";
 import { LayoutGrid, RefreshCw, Type } from "lucide-react";
 import { getQuestDeadlineState } from "../deadline";
 import type { QuestCategoryValue, SubmissionStatusValue } from "../types";
+import {
+  CARD_THEME_PRESETS,
+  type StudentCardCustomization,
+} from "../quest-card-presets";
 import { RizalMonumentWatermark } from "./RizalMonumentWatermark";
 import { RizalStampCircle } from "./RizalStampCircle";
 
@@ -21,8 +25,14 @@ interface RizalQuestCardBoardProps {
   courseCode?: string | null;
   sectionCode: string;
   term: string;
+  cardTitle?: string;
+  cardSubtitle?: string;
   quests: QuestCardBoardItem[];
   statusByQuestId: Map<string, SubmissionStatusValue>;
+  stampIdByQuestId?: Map<string, string | null>;
+  stampedByNameByQuestId?: Map<string, string | null>;
+  defaultStampId?: string;
+  customization?: StudentCardCustomization | null;
   justStampedQuestId?: string | null;
   justUnstampedQuestId?: string | null;
   selectedQuestId?: string | null;
@@ -31,13 +41,16 @@ interface RizalQuestCardBoardProps {
   actionHint?: string;
   onRefresh?: () => void;
   refreshing?: boolean;
+  headerActions?: React.ReactNode;
+  /** Compact, non-overlapping layout for Live Preview drawers (hides Stamps/Titles toggle & uses centered flex spacing). */
+  previewMode?: boolean;
 }
 
 /**
  * Vintage Carte Postale & Handwritten Cursive Rizal Manuscript Border Collage
  * Recreates the Canva Quest Card background border (postcards, cursive letters, green stamps, postmarks).
  */
-function CanvaVintageCollageBackdrop() {
+const CanvaVintageCollageBackdrop = React.memo(function CanvaVintageCollageBackdrop() {
   return (
     <div
       aria-hidden="true"
@@ -196,16 +209,22 @@ function CanvaVintageCollageBackdrop() {
       </svg>
     </div>
   );
-}
+});
 
-export function RizalQuestCardBoard({
+export const RizalQuestCardBoard = React.memo(function RizalQuestCardBoard({
   studentName,
   studentNumber,
   courseCode,
   sectionCode,
   term,
+  cardTitle = "QUEST CARD",
+  cardSubtitle = "Life and Works of Rizal",
   quests,
   statusByQuestId,
+  stampIdByQuestId,
+  stampedByNameByQuestId,
+  defaultStampId = "rizal-piso",
+  customization,
   justStampedQuestId = null,
   justUnstampedQuestId = null,
   selectedQuestId = null,
@@ -213,64 +232,138 @@ export function RizalQuestCardBoard({
   onSelectQuest,
   onRefresh,
   refreshing = false,
+  headerActions,
+  previewMode = false,
 }: RizalQuestCardBoardProps) {
   const [showTitles, setShowTitles] = useState(defaultShowTitles);
   const nowMs = Date.now();
 
+  const theme = customization ?? CARD_THEME_PRESETS[0];
+  const outerBorderStyle: React.CSSProperties =
+    theme.borderStyle === "double"
+      ? { borderStyle: "double", borderWidth: "6px", borderColor: theme.accentColor }
+      : theme.borderStyle === "dashed"
+      ? { borderStyle: "dashed", borderWidth: "3px", borderColor: theme.accentColor }
+      : theme.borderStyle === "ornate"
+      ? {
+          borderStyle: "solid",
+          borderWidth: "3px",
+          borderColor: theme.accentColor,
+          outline: `2px solid ${theme.accentColor}`,
+          outlineOffset: "-8px",
+        }
+      : { borderStyle: "solid", borderWidth: "2px", borderColor: theme.accentColor };
+
   return (
-    <div className="rizal-canva-board relative overflow-hidden border-2 border-[#16192C] bg-[#DFCFAF] p-4 sm:p-7 shadow-[8px_8px_0_rgba(22,25,44,0.16)]">
-      {/* Outer Vintage Postcard & Handwritten Letters Collage Border */}
-      <CanvaVintageCollageBackdrop />
+    <div
+      style={{
+        backgroundColor: theme.outerBgColor,
+        ...outerBorderStyle,
+      }}
+      className={`rizal-canva-board relative overflow-hidden shadow-[8px_8px_0_rgba(22,25,44,0.16)] ${
+        previewMode ? "p-3 sm:p-5" : "p-4 sm:p-7 transition-colors duration-200"
+      }`}
+    >
+      {/* Outer Banner / Backdrop Style */}
+      {theme.bannerStyle === "vintage-collage" && <CanvaVintageCollageBackdrop />}
+      {theme.bannerStyle === "manila-grid" && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-20"
+          style={{
+            backgroundImage:
+              "linear-gradient(to right, rgba(255,255,255,0.4) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.4) 1px, transparent 1px)",
+            backgroundSize: "24px 24px",
+          }}
+        />
+      )}
+      {theme.bannerStyle === "minimal-stripe" && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-15"
+          style={{
+            backgroundImage:
+              "repeating-linear-gradient(45deg, rgba(255,255,255,0.45), rgba(255,255,255,0.45) 8px, transparent 8px, transparent 18px)",
+          }}
+        />
+      )}
+      {theme.bannerStyle === "solid-crest" && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-3 opacity-90"
+          style={{ backgroundColor: theme.accentColor }}
+        />
+      )}
 
       {/* Torn-Edge Antique Linen Parchment Interior Sheet */}
-      <div className="rizal-torn-parchment relative z-10 px-4 py-6 sm:px-10 sm:py-8">
-        {/* Top Row: View Density Toggle + Refresh */}
-        <div className="mb-1 flex items-center justify-end gap-2">
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={onRefresh}
-              className="btn-heritage-paper px-2.5 py-1 text-[11px]"
-            >
-              <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-          )}
-          <div className="inline-flex border border-[#16192C] bg-[#FAF6EC]">
-            <button
-              type="button"
-              onClick={() => setShowTitles(false)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                !showTitles
-                  ? "bg-[#16192C] text-[#FAF6EC]"
-                  : "text-[#5E5246] hover:bg-[#EFE6D2]"
-              }`}
-            >
-              <LayoutGrid className="h-3 w-3" />
-              Stamps
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTitles(true)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                showTitles
-                  ? "bg-[#16192C] text-[#FAF6EC]"
-                  : "text-[#5E5246] hover:bg-[#EFE6D2]"
-              }`}
-            >
-              <Type className="h-3 w-3" />
-              Titles
-            </button>
+      <div
+        style={{ backgroundColor: theme.surfaceBgColor }}
+        className={`rizal-torn-parchment relative z-10 ${
+          previewMode
+            ? "px-4 py-5 sm:px-7 sm:py-6"
+            : "px-4 py-6 sm:px-10 sm:py-8 transition-colors duration-200"
+        }`}
+      >
+        {/* Top Row: View Density Toggle + Refresh + Custom Actions */}
+        {!previewMode && (
+          <div className="mb-1 flex flex-wrap items-center justify-end gap-2">
+            {headerActions}
+            {onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                className="btn-heritage-paper px-2.5 py-1 text-[11px]"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            )}
+            <div className="inline-flex border border-[#16192C] bg-[#FAF6EC]">
+              <button
+                type="button"
+                onClick={() => setShowTitles(false)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  !showTitles
+                    ? "bg-[#16192C] text-[#FAF6EC]"
+                    : "text-[#5E5246] hover:bg-[#EFE6D2]"
+                }`}
+              >
+                <LayoutGrid className="h-3 w-3" />
+                Stamps
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTitles(true)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  showTitles
+                    ? "bg-[#16192C] text-[#FAF6EC]"
+                    : "text-[#5E5246] hover:bg-[#EFE6D2]"
+                }`}
+              >
+                <Type className="h-3 w-3" />
+                Titles
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Centered Heritage Header (Matching Canva Typography) */}
         <div className="mx-auto max-w-2xl text-center">
-          <div className="font-heritage text-sm font-bold uppercase tracking-[0.22em] text-[#3E352F] sm:text-base">
-            Life and Works of Rizal
+          <div
+            style={{ color: theme.accentColor }}
+            className={`font-heritage font-bold uppercase tracking-[0.22em] opacity-85 ${
+              previewMode ? "text-xs sm:text-sm" : "text-sm sm:text-base"
+            }`}
+          >
+            {cardSubtitle}
           </div>
-          <h2 className="mt-1 font-heritage text-4xl font-extrabold tracking-[0.06em] text-[#352E29] sm:text-6xl">
-            QUEST CARD
+          <h2
+            style={{ color: theme.accentColor }}
+            className={`mt-1 font-heritage font-extrabold tracking-[0.06em] ${
+              previewMode ? "text-3xl sm:text-4xl" : "text-4xl sm:text-6xl"
+            }`}
+          >
+            {cardTitle}
           </h2>
         </div>
 
@@ -282,14 +375,26 @@ export function RizalQuestCardBoard({
           </div>
         ) : (
           <div
-            className={`relative z-10 mx-auto mt-7 grid gap-2.5 sm:gap-3.5 ${
-              showTitles
-                ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
-                : "max-w-4xl grid-cols-4 sm:grid-cols-5 md:grid-cols-8 lg:grid-cols-10"
-            }`}
+            className={
+              previewMode
+                ? "relative z-10 mx-auto mt-6 flex flex-wrap items-center justify-center gap-4 sm:gap-5"
+                : `relative z-10 mx-auto mt-7 grid gap-2.5 sm:gap-3.5 ${
+                    showTitles
+                      ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6"
+                      : "max-w-4xl grid-cols-4 sm:grid-cols-5 md:grid-cols-8 lg:grid-cols-10"
+                  }`
+            }
           >
             {quests.map((q) => {
               const status = statusByQuestId.get(q.id) ?? "NOT_STARTED";
+              const appliedStampId =
+                status === "STAMPED"
+                  ? stampIdByQuestId?.get(q.id) ?? defaultStampId
+                  : null;
+              const stampedByName =
+                status === "STAMPED"
+                  ? stampedByNameByQuestId?.get(q.id) ?? null
+                  : null;
               const isOverdue =
                 getQuestDeadlineState(q.deadline, status, new Date(nowMs)).kind ===
                 "OVERDUE";
@@ -300,6 +405,8 @@ export function RizalQuestCardBoard({
                   title={q.title}
                   category={q.category}
                   status={status}
+                  stampId={appliedStampId}
+                  stampedByName={stampedByName}
                   isOverdue={isOverdue}
                   showTitle={showTitles}
                   justStamped={justStampedQuestId === q.id}
@@ -330,7 +437,10 @@ export function RizalQuestCardBoard({
         </div>
 
         {/* Bottom Student Name & Prominent Luneta Monument Watermark (matching Canva layout) */}
-        <div className="relative z-10 mt-6 flex flex-col justify-between gap-4 border-t border-[#C6B393]/80 pt-4 sm:flex-row sm:items-end">
+        <div
+          style={{ borderColor: `${theme.accentColor}40` }}
+          className="relative z-10 mt-6 flex flex-col justify-between gap-4 border-t pt-4 sm:flex-row sm:items-end"
+        >
           <div className="space-y-1">
             <div className="flex flex-wrap items-baseline gap-2">
               <span className="font-heritage text-base font-bold uppercase tracking-wider text-[#3E352F] sm:text-lg">
@@ -352,9 +462,17 @@ export function RizalQuestCardBoard({
             </div>
           </div>
 
-          <RizalMonumentWatermark className="h-32 w-auto sm:h-40 sm:-mb-4 sm:-mr-2 drop-shadow-xs" />
+          {theme.showWatermark && (
+            <RizalMonumentWatermark
+              className={
+                previewMode
+                  ? "h-24 w-auto sm:h-28 sm:-mb-2 drop-shadow-xs"
+                  : "h-32 w-auto sm:h-40 sm:-mb-4 sm:-mr-2 drop-shadow-xs"
+              }
+            />
+          )}
         </div>
       </div>
     </div>
   );
-}
+});

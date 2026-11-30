@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertCircle, Building2, Lock, Mail } from "lucide-react";
+import { AlertCircle, Building2, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import type { PortalKey } from "../types";
 import { RizalCrestLogo } from "./RizalArt";
 import { RizalMonumentWatermark } from "./RizalMonumentWatermark";
@@ -16,6 +16,33 @@ interface LoginCardProps {
   initialError?: string | null;
 }
 
+/**
+ * Vintage Luneta Park (Rizal Park, Manila) Heritage Engraving Backdrop
+ * Uses a bespoke sepia copperplate engraving on antique parchment so the login
+ * screen matches the Quest Card's archival Filipino heritage aesthetic.
+ */
+function LunetaHeritageBackdrop() {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+    >
+      <div
+        className="absolute inset-0 bg-cover bg-center bg-no-repeat"
+        style={{ backgroundImage: "url('/luneta-bg.jpg?v=2')" }}
+      />
+      {/* Gentle warm parchment vignette so the centered login card reads effortlessly */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(circle at center, rgba(247,241,226,0.32) 0%, rgba(244,235,218,0.14) 55%, rgba(22,25,44,0.12) 100%)",
+        }}
+      />
+    </div>
+  );
+}
+
 export function LoginCard({
   portal,
   portalTitle,
@@ -27,6 +54,7 @@ export function LoginCard({
 }: LoginCardProps) {
   const [email, setEmail] = useState(defaultDemoEmail);
   const [password, setPassword] = useState(defaultDemoPassword);
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError ?? null);
 
@@ -71,8 +99,10 @@ export function LoginCard({
       : "STUDENT QUEST CARD";
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 sm:p-8 bg-[#F7F1E2]">
-      <div className="w-full max-w-4xl grid md:grid-cols-12 border-2 border-[#16192C] bg-[#FAF6EC] shadow-[10px_10px_0_rgba(22,25,44,0.14)]">
+    <div className="relative min-h-screen flex items-center justify-center overflow-hidden p-4 sm:p-8 bg-[#F4EBDA]">
+      <LunetaHeritageBackdrop />
+
+      <div className="relative z-10 w-full max-w-4xl grid md:grid-cols-12 border-2 border-[#16192C] bg-[#FAF6EC] shadow-[10px_10px_0_rgba(22,25,44,0.18)]">
         {/* LEFT MIDNIGHT-INK HERITAGE COVER */}
         <div className="relative md:col-span-5 flex flex-col justify-between bg-[#16192C] p-6 sm:p-8 text-[#FAF6EC] border-b-2 md:border-b-0 md:border-r-2 border-[#C59B42] overflow-hidden">
           <div className="relative z-10 space-y-5">
@@ -133,8 +163,8 @@ export function LoginCard({
               <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#5E5246]">
                 APC Email Address
               </label>
-              <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#5E5246]" />
+              <div className="relative flex items-center">
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5E5246]" />
                 <input
                   type="email"
                   required
@@ -145,7 +175,7 @@ export function LoginCard({
                       ? "jdelacruz@student.apc.edu.ph"
                       : "faculty@apc.edu.ph"
                   }
-                  className="folio-input w-full py-2.5 pl-9 pr-3 text-sm"
+                  className="folio-input w-full py-2.5 pl-10 pr-3 text-sm"
                 />
               </div>
             </div>
@@ -154,16 +184,29 @@ export function LoginCard({
               <label className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-[#5E5246]">
                 Password
               </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#5E5246]" />
+              <div className="relative flex items-center">
+                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5E5246]" />
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="folio-input w-full py-2.5 pl-9 pr-3 text-sm"
+                  className="folio-input w-full py-2.5 pl-10 pr-10 text-sm"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  title={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5E5246] transition hover:text-[#16192C] cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
               </div>
             </div>
 

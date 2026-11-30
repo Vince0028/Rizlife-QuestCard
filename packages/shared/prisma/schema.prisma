@@ -59,11 +59,12 @@ model User {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  taughtSections     Section[]        @relation("TeacherSections")
-  enrollments        Enrollment[]
-  submissions        Submission[]     @relation("StudentSubmissions")
-  stampedSubmissions Submission[]     @relation("StampedByUser")
-  digestLogs         EmailDigestLog[]
+  taughtSections          Section[]                       @relation("TeacherSections")
+  enrollments             Enrollment[]
+  submissions             Submission[]                    @relation("StudentSubmissions")
+  stampedSubmissions      Submission[]                    @relation("StampedByUser")
+  digestLogs              EmailDigestLog[]
+  questCardCustomizations StudentQuestCardCustomization[]
 }
 
 model Section {
@@ -83,6 +84,7 @@ model Section {
 
   teacher     User?            @relation("TeacherSections", fields: [teacherId], references: [id], onDelete: SetNull)
   enrollments Enrollment[]
+  questCards  QuestCard[]
   quests      Quest[]
   digestLogs  EmailDigestLog[]
 
@@ -106,9 +108,49 @@ model Enrollment {
   @@index([sectionId])
 }
 
+model QuestCard {
+  id             String   @id @default(cuid())
+  sectionId      String
+  title          String   @default("QUEST CARD")
+  subtitle       String   @default("Life and Works of Rizal")
+  description    String?  @db.Text
+  defaultStampId String   @default("rizal-piso")
+  themePreset    String   @default("heritage-parchment")
+  isDefault      Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  section        Section                         @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  quests         Quest[]
+  customizations StudentQuestCardCustomization[]
+
+  @@index([sectionId])
+}
+
+model StudentQuestCardCustomization {
+  id             String   @id @default(cuid())
+  studentId      String
+  questCardId    String
+  themePreset    String   @default("heritage-parchment")
+  outerBgColor   String   @default("#DFCFAF")
+  surfaceBgColor String   @default("#F7F1E2")
+  accentColor    String   @default("#16192C")
+  borderStyle    String   @default("solid")
+  bannerStyle    String   @default("vintage-collage")
+  showWatermark  Boolean  @default(true)
+  updatedAt      DateTime @updatedAt
+
+  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  questCard QuestCard @relation(fields: [questCardId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, questCardId])
+  @@index([questCardId])
+}
+
 model Quest {
   id              String        @id @default(cuid())
   sectionId       String
+  questCardId     String?
   taskNumber      Int
   title           String
   description     String        @db.Text
@@ -120,10 +162,12 @@ model Quest {
   updatedAt       DateTime      @updatedAt
 
   section     Section      @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  questCard   QuestCard?   @relation(fields: [questCardId], references: [id], onDelete: SetNull)
   submissions Submission[]
 
   @@unique([sectionId, taskNumber])
   @@index([sectionId])
+  @@index([questCardId])
 }
 
 model Submission {
@@ -133,6 +177,7 @@ model Submission {
   submissionUrl    String?
   studentNote      String?          @db.Text
   status           SubmissionStatus @default(NOT_STARTED)
+  stampId          String?
   teacherFeedback  String?          @db.Text
   firstSubmittedAt DateTime?
   submittedAt      DateTime?

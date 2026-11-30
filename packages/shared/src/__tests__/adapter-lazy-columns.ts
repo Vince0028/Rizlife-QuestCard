@@ -8,7 +8,7 @@ import { prisma } from "../db";
 
 type Row = Record<string, unknown>;
 
-const TABLES = ["User", "Section", "Enrollment", "Quest", "Submission", "EmailDigestLog", "SystemSetting"];
+const TABLES = ["User", "Section", "Enrollment", "QuestCard", "StudentQuestCardCustomization", "Quest", "Submission", "EmailDigestLog", "SystemSetting"];
 
 function createFakePostgrest(tables: Record<string, Row[]>) {
   const requests: string[] = [];

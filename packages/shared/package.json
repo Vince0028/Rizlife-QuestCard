@@ -19,6 +19,7 @@
     "./brevo": "./src/brevo.ts",
     "./cron-auth": "./src/cron-auth.ts",
     "./excel": "./src/excel.ts",
+    "./quest-card-presets": "./src/quest-card-presets.ts",
     "./validation": "./src/validation.ts",
     "./types": "./src/types.ts",
     "./theme/tokens.css": "./src/theme/tokens.css",

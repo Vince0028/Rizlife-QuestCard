@@ -6,6 +6,18 @@ import type {
   SessionPayload,
   SubmissionStatusValue,
 } from "@rizlife/shared/types";
+import type { StudentCardCustomization } from "@rizlife/shared/quest-card-presets";
+
+export interface StudentQuestCardItem {
+  id: string;
+  sectionId: string;
+  title: string;
+  subtitle: string;
+  description: string | null;
+  defaultStampId: string;
+  themePreset: string;
+  isDefault: boolean;
+}
 
 export interface StudentSection {
   id: string;
@@ -19,6 +31,7 @@ export interface StudentSection {
 
 export interface StudentQuest {
   id: string;
+  questCardId?: string | null;
   taskNumber: number;
   title: string;
   description: string;
@@ -34,6 +47,8 @@ export interface StudentSubmission {
   submissionUrl: string | null;
   studentNote: string | null;
   status: SubmissionStatusValue;
+  stampId?: string | null;
+  stampedByName?: string | null;
   teacherFeedback: string | null;
   submittedAt: string | null;
   stampedAt: string | null;
@@ -48,6 +63,9 @@ export interface QuestCardApiResponse {
     assignedModuleTitle: string | null;
     assignedModuleUrl: string | null;
   } | null;
+  questCards?: StudentQuestCardItem[];
+  activeQuestCard?: StudentQuestCardItem | null;
+  cardCustomization?: StudentCardCustomization | null;
   quests: StudentQuest[];
   submissions: StudentSubmission[];
   leaderboard: {

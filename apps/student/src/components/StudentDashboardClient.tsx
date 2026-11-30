@@ -1,15 +1,22 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  BookOpen,
   Calendar,
+  Check,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Feather,
+  GraduationCap,
+  Laptop,
   LayoutGrid,
   ListChecks,
+  Palette,
   RefreshCw,
+  RotateCcw,
   Send,
   Trophy,
 } from "lucide-react";
@@ -20,6 +27,7 @@ import {
   ModalDrawer,
   NoliFiliBooksWatermark,
   RizalQuestCardBoard,
+  StampPresetGraphic,
   StatusBadge,
   VintageShell,
 } from "@rizlife/shared/ui";
@@ -31,6 +39,13 @@ import {
   type QuestDeadlineState,
 } from "@rizlife/shared/deadline";
 import { QUEST_CATEGORY_LABELS, type SessionPayload } from "@rizlife/shared/types";
+import {
+  CARD_THEME_PRESETS,
+  getStampPreset,
+  type CardBannerStyle,
+  type CardBorderStyle,
+  type StudentCardCustomization,
+} from "@rizlife/shared/quest-card-presets";
 import type {
   StudentQuest,
   StudentSubmission,
@@ -73,24 +88,46 @@ export function StudentDashboardClient({
   const [trackSelectionBusy, setTrackSelectionBusy] = useState(false);
   const [trackError, setTrackError] = useState<string | null>(null);
 
-  const loadQuestCard = useCallback(async (targetSectionId?: string) => {
-    setLoading(true);
-    try {
-      const qs = targetSectionId
-        ? `?sectionId=${encodeURIComponent(targetSectionId)}`
-        : "";
-      const res = await apiFetch(`/api/questcard${qs}`);
-      if (res.ok) {
-        const json = res.data as QuestCardApiResponse;
-        setData(json);
-        if (json.activeSection) {
-          setSectionId(json.activeSection.id);
+  // Multi-card & Student Quest Card Customization state
+  const [activeCardId, setActiveCardId] = useState<string>("");
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [customDraft, setCustomDraft] = useState<StudentCardCustomization>(
+    CARD_THEME_PRESETS[0]
+  );
+  const [customBusy, setCustomBusy] = useState(false);
+  const [customFeedback, setCustomFeedback] = useState<{
+    type: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  const loadQuestCard = useCallback(
+    async (targetSectionId?: string, targetQuestCardId?: string) => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (targetSectionId) params.set("sectionId", targetSectionId);
+        if (targetQuestCardId) params.set("questCardId", targetQuestCardId);
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        const res = await apiFetch(`/api/questcard${qs}`);
+        if (res.ok) {
+          const json = res.data as QuestCardApiResponse;
+          setData(json);
+          if (json.activeSection) {
+            setSectionId(json.activeSection.id);
+          }
+          if (json.activeQuestCard) {
+            setActiveCardId(json.activeQuestCard.id);
+          }
+          if (json.cardCustomization) {
+            setCustomDraft(json.cardCustomization);
+          }
         }
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     void loadQuestCard();
@@ -165,6 +202,64 @@ export function StudentDashboardClient({
     if (!urlInput.trim()) return null;
     return validateSubmissionUrl(urlInput);
   }, [urlInput]);
+
+  // Coalesce rapid native color-picker drag events to 1 state update per animation frame.
+  const colorRafRef = useRef<number | null>(null);
+  const pendingColorPatchRef = useRef<Partial<StudentCardCustomization>>({});
+
+  useEffect(() => {
+    return () => {
+      if (colorRafRef.current !== null) cancelAnimationFrame(colorRafRef.current);
+    };
+  }, []);
+
+  const scheduleColorUpdate = useCallback(
+    (
+      field: "outerBgColor" | "surfaceBgColor" | "accentColor",
+      value: string
+    ) => {
+      pendingColorPatchRef.current[field] = value;
+      if (colorRafRef.current !== null) return;
+      colorRafRef.current = requestAnimationFrame(() => {
+        colorRafRef.current = null;
+        const patch = pendingColorPatchRef.current;
+        pendingColorPatchRef.current = {};
+        setCustomDraft((prev) => ({
+          ...prev,
+          themePreset: "custom",
+          ...patch,
+        }));
+      });
+    },
+    []
+  );
+
+  // Memoize preview board props so dragging colors doesn't allocate new Maps or re-render stamps.
+  const previewQuests = useMemo(
+    () => (data ? data.quests.slice(0, 5) : []),
+    [data]
+  );
+  const previewStatusMap = useMemo(
+    () =>
+      new Map(
+        previewQuests.map((q) => [
+          q.id,
+          submissionByQuestId.get(q.id)?.status ?? "NOT_STARTED",
+        ])
+      ),
+    [previewQuests, submissionByQuestId]
+  );
+  const previewStampIdMap = useMemo(
+    () =>
+      new Map(
+        previewQuests.map((q) => [
+          q.id,
+          submissionByQuestId.get(q.id)?.stampId ?? null,
+        ])
+      ),
+    [previewQuests, submissionByQuestId]
+  );
+  const noopSelectQuest = useCallback(() => {}, []);
 
   function openQuestDrawer(q: StudentQuest) {
     const sub = submissionByQuestId.get(q.id);
@@ -427,47 +522,63 @@ export function StudentDashboardClient({
 
           {/* FINALS CAPSTONE TRACK BANNER */}
           {data.finalsTrack && (
-            <div className="rounded border border-[#C6B393] bg-[#FFFBF3] p-4 shadow-sm">
+            <div
+              className={`border border-[#C6B393] border-l-4 bg-[#FFFBF3] px-4 py-3.5 shadow-[3px_3px_0_rgba(22,25,44,0.08)] ${
+                data.finalsTrack.track === "UNDECIDED"
+                  ? "border-l-[#A92B2C]"
+                  : data.finalsTrack.track === "SYSTEM"
+                  ? "border-l-[#16192C]"
+                  : "border-l-[#8A6923]"
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EFE6D2] text-[#8A6923] text-lg">
-                    {data.finalsTrack.track === "SYSTEM"
-                      ? "💻"
-                      : data.finalsTrack.track === "OPENLEARNING_MODULE"
-                      ? "📖"
-                      : "⏳"}
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#C6B393] bg-[#EFE6D2] text-[#16192C]">
+                    {data.finalsTrack.track === "SYSTEM" ? (
+                      <Laptop className="h-4.5 w-4.5" />
+                    ) : data.finalsTrack.track === "OPENLEARNING_MODULE" ? (
+                      <BookOpen className="h-4.5 w-4.5 text-[#784F0F]" />
+                    ) : (
+                      <GraduationCap className="h-4.5 w-4.5 text-[#8A6923]" />
+                    )}
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#8A6923]">
-                        RizLife Finals Capstone Requirement
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#5E5246]">
+                        RizLife Finals Capstone
                       </span>
-                      {data.finalsTrack.track === "UNDECIDED" && (
-                        <span className="animate-pulse rounded bg-[#FEE2E2] px-1.5 py-0.2 text-[10px] font-bold text-[#991B1B]">
+                      {data.finalsTrack.track === "UNDECIDED" ? (
+                        <span className="inline-flex items-center gap-1 border border-[#A92B2C] bg-[#FEE2E2] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-[#7F1D1D]">
+                          <Clock className="h-2.5 w-2.5" />
                           Action Required
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-[#09592C]">
+                          <Check className="h-2.5 w-2.5" />
+                          Track Selected
                         </span>
                       )}
                     </div>
-                    <div className="text-sm font-bold text-[#16192C]">
+                    <div className="mt-0.5 font-display text-sm font-bold text-[#16192C]">
                       {data.finalsTrack.track === "SYSTEM" &&
-                        "Option A: Creating a System (Software/App Project)"}
+                        "Option A — System Project (Software / Application)"}
                       {data.finalsTrack.track === "OPENLEARNING_MODULE" &&
-                        `Option B: OpenLearning Module — ${
+                        `Option B — OpenLearning Module: ${
                           data.finalsTrack.assignedModuleTitle ||
-                          "Awaiting Teacher/Admin Module Assignment"
+                          "Awaiting Module Assignment"
                         }`}
                       {data.finalsTrack.track === "UNDECIDED" &&
-                        "Choose your Finals Track: System vs. OpenLearning Module"}
+                        "Select your Finals Track: System Project or OpenLearning Module"}
                     </div>
                     <p className="mt-0.5 text-xs text-[#5E5246]">
                       {data.finalsTrack.track === "SYSTEM" &&
-                        "You are creating a system/software project for your capstone."}
+                        "You are enrolled in the System Project capstone track."}
                       {data.finalsTrack.track === "OPENLEARNING_MODULE" &&
                         (data.finalsTrack.assignedModuleTitle
-                          ? "You are assigned to complete this specific OpenLearning module for your final output."
-                          : "You chose the Module track! Your professor or admin will configure your specific module.")}
+                          ? "Complete your assigned OpenLearning module for your final requirement."
+                          : "Your instructor will assign your specific OpenLearning module shortly.")}
                       {data.finalsTrack.track === "UNDECIDED" &&
-                        "Decide whether you want to build a system project or complete an assigned OpenLearning module."}
+                        "Choose whether to develop a software system or complete an assigned OpenLearning module."}
                     </p>
                   </div>
                 </div>
@@ -476,10 +587,14 @@ export function StudentDashboardClient({
                   <button
                     type="button"
                     onClick={() => setTrackModalOpen(true)}
-                    className="btn-heritage-paper px-3 py-1.5 text-xs font-semibold"
+                    className={
+                      data.finalsTrack.track === "UNDECIDED"
+                        ? "btn-heritage-ink px-3.5 py-1.5 text-xs"
+                        : "btn-heritage-paper px-3 py-1.5 text-xs"
+                    }
                   >
                     {data.finalsTrack.track === "UNDECIDED"
-                      ? "Choose My Track"
+                      ? "Choose Track"
                       : "Change Track"}
                   </button>
 
@@ -489,9 +604,9 @@ export function StudentDashboardClient({
                         href={data.finalsTrack.assignedModuleUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="btn-heritage-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold"
+                        className="btn-heritage-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
                       >
-                        <span>Launch OpenLearning Module</span>
+                        <span>Open Module</span>
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     )}
@@ -501,33 +616,118 @@ export function StudentDashboardClient({
           )}
 
           {/* TAB: AUTHENTIC RIZAL QUEST CARD */}
-          {tab === "card" && (
-            <RizalQuestCardBoard
-              studentName={`${initialUser.lastName}, ${initialUser.firstName}${
-                initialUser.middleName ? ` ${initialUser.middleName}` : ""
-              }`}
-              studentNumber={initialUser.studentId}
-              courseCode={initialUser.courseCode}
-              sectionCode={data.activeSection.code}
-              term={data.activeSection.term}
-              quests={data.quests}
-              statusByQuestId={
-                new Map(
-                  data.quests.map((q) => [
-                    q.id,
-                    submissionByQuestId.get(q.id)?.status ?? "NOT_STARTED",
-                  ])
-                )
-              }
-              selectedQuestId={selectedQuest?.id ?? null}
-              onRefresh={() => void loadQuestCard(sectionId || undefined)}
-              refreshing={loading}
-              onSelectQuest={(q) => {
-                const found = data.quests.find((item) => item.id === q.id);
-                if (found) openQuestDrawer(found);
-              }}
-            />
-          )}
+          {tab === "card" && (() => {
+            const activeCard = data.activeQuestCard;
+            const visibleCardQuests = activeCard
+              ? activeCard.isDefault
+                ? data.quests.filter(
+                    (q) => !q.questCardId || q.questCardId === activeCard.id
+                  )
+                : data.quests.filter((q) => q.questCardId === activeCard.id)
+              : data.quests;
+            const liveCustomization = data.cardCustomization ?? customDraft;
+
+            return (
+              <div className="space-y-3">
+                {data.questCards && data.questCards.length > 1 && (
+                  <div className="folio-panel flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#5E5246]">
+                      Quest Cards:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {data.questCards.map((card) => {
+                        const isCurrent = card.id === activeCard?.id;
+                        return (
+                          <button
+                            key={card.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveCardId(card.id);
+                              void loadQuestCard(sectionId || undefined, card.id);
+                            }}
+                            className={
+                              isCurrent
+                                ? "btn-heritage-ink px-3 py-1 text-xs"
+                                : "btn-heritage-paper px-3 py-1 text-xs"
+                            }
+                          >
+                            {card.title}
+                            {card.isDefault ? " (Default)" : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <RizalQuestCardBoard
+                  studentName={`${initialUser.lastName}, ${initialUser.firstName}${
+                    initialUser.middleName ? ` ${initialUser.middleName}` : ""
+                  }`}
+                  studentNumber={initialUser.studentId}
+                  courseCode={initialUser.courseCode}
+                  sectionCode={data.activeSection.code}
+                  term={data.activeSection.term}
+                  cardTitle={activeCard?.title ?? "QUEST CARD"}
+                  cardSubtitle={activeCard?.subtitle ?? "Life and Works of Rizal"}
+                  defaultStampId={activeCard?.defaultStampId ?? "rizal-piso"}
+                  customization={liveCustomization}
+                  quests={visibleCardQuests}
+                  statusByQuestId={
+                    new Map(
+                      visibleCardQuests.map((q) => [
+                        q.id,
+                        submissionByQuestId.get(q.id)?.status ?? "NOT_STARTED",
+                      ])
+                    )
+                  }
+                  stampIdByQuestId={
+                    new Map(
+                      visibleCardQuests.map((q) => [
+                        q.id,
+                        submissionByQuestId.get(q.id)?.stampId ?? null,
+                      ])
+                    )
+                  }
+                  stampedByNameByQuestId={
+                    new Map(
+                      visibleCardQuests.map((q) => [
+                        q.id,
+                        submissionByQuestId.get(q.id)?.stampedByName ?? null,
+                      ])
+                    )
+                  }
+                  selectedQuestId={selectedQuest?.id ?? null}
+                  onRefresh={() =>
+                    void loadQuestCard(sectionId || undefined, activeCardId || undefined)
+                  }
+                  refreshing={loading}
+                  headerActions={
+                    activeCard ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (data.cardCustomization) {
+                            setCustomDraft(data.cardCustomization);
+                          }
+                          setCustomFeedback(null);
+                          setCustomizeOpen(true);
+                        }}
+                        className="btn-heritage-paper px-2.5 py-1 text-[11px] font-bold"
+                      >
+                        <Palette className="h-3 w-3 text-[#8A6923]" />
+                        Customize Card
+                      </button>
+                    ) : null
+                  }
+                  onSelectQuest={(q) => {
+                    const found = data.quests.find((item) => item.id === q.id);
+                    if (found) openQuestDrawer(found);
+                  }}
+                />
+              </div>
+            );
+          })()}
 
           {/* TAB: TO-DO / LIST */}
           {tab === "list" && (
@@ -797,6 +997,38 @@ export function StudentDashboardClient({
                     </div>
                   </div>
 
+                  {status === "STAMPED" && (() => {
+                    const appliedPreset = getStampPreset(
+                      sub?.stampId ?? data?.activeQuestCard?.defaultStampId
+                    );
+                    return (
+                      <div className="flex items-center gap-3 border-2 border-[#0E8F47] bg-[#DCFCE7] px-3.5 py-2.5">
+                        <div
+                          style={{
+                            backgroundColor: appliedPreset.bgColor,
+                            color: appliedPreset.textColor,
+                          }}
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full shadow-xs"
+                        >
+                          <StampPresetGraphic
+                            preset={appliedPreset}
+                            className="h-11 w-11"
+                          />
+                        </div>
+                        <div className="text-xs">
+                          <div className="font-bold text-[#09592C]">
+                            Teacher Stamp: {appliedPreset.name}
+                          </div>
+                          <div className="text-[11px] text-[#14532D]">
+                            {sub?.stampedByName
+                              ? `Stamped by ${sub.stampedByName}`
+                              : "Verified & stamped by your instructor"}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {(sub?.submittedAt || sub?.stampedAt) && (
                     <div className="grid gap-2 border border-[#C6B393] bg-white px-3.5 py-2.5 text-[11px] sm:grid-cols-2">
                       <div>
@@ -959,22 +1191,25 @@ export function StudentDashboardClient({
       <ModalDrawer
         open={trackModalOpen}
         onClose={() => setTrackModalOpen(false)}
-        title="Choose Your Finals Capstone Track"
+        title="Finals Capstone Track"
         subtitle={data?.activeSection?.code ? `Section ${data.activeSection.code}` : undefined}
+        maxWidthClass="max-w-xl"
+        centered
       >
         <div className="space-y-4">
-          <p className="text-xs text-[#5E5246]">
-            For your RizLife final output, choose whether you will create an original system/application or complete an assigned OpenLearning module.
+          <p className="text-xs leading-relaxed text-[#5E5246]">
+            Select your final output track for Life and Works of Rizal. You may switch
+            tracks before final grading if approved by your instructor.
           </p>
 
           {trackError && (
-            <div className="rounded border border-[#A92B2C] bg-[#FEE2E2] p-2.5 text-xs font-semibold text-[#7F1D1D]">
+            <div className="border-l-4 border-[#A92B2C] bg-[#FEE2E2] px-3 py-2 text-xs font-semibold text-[#7F1D1D]">
               {trackError}
             </div>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            {/* OPTION 1: CREATE SYSTEM */}
+            {/* OPTION A: SYSTEM PROJECT */}
             <button
               type="button"
               disabled={trackSelectionBusy}
@@ -1004,27 +1239,42 @@ export function StudentDashboardClient({
                   setTrackSelectionBusy(false);
                 }
               }}
-              className={`flex flex-col items-start rounded-lg border-2 p-4 text-left transition hover:shadow-md ${
+              className={`group flex flex-col justify-between border p-4 text-left transition cursor-pointer disabled:opacity-60 ${
                 data?.finalsTrack?.track === "SYSTEM"
-                  ? "border-[#16192C] bg-[#EFE6D2]"
-                  : "border-[#C6B393] bg-white hover:border-[#8A6923]"
+                  ? "border-[#16192C] bg-[#FAF6EC] shadow-[3px_3px_0_rgba(22,25,44,0.16)]"
+                  : "border-[#C6B393] bg-white hover:border-[#16192C] hover:bg-[#FFFBF3]"
               }`}
             >
-              <div className="text-2xl mb-1">💻</div>
-              <div className="font-display text-sm font-bold text-[#16192C]">
-                Option A: Create a System
+              <div>
+                <div className="flex items-center justify-between gap-2 border-b border-[#E5DAC6] pb-2.5">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#5E5246]">
+                    Option A
+                  </span>
+                  {data?.finalsTrack?.track === "SYSTEM" && (
+                    <span className="inline-flex items-center gap-1 bg-[#16192C] px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-[#FAF6EC]">
+                      <Check className="h-2.5 w-2.5" />
+                      Selected
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#C6B393] bg-[#EFE6D2] text-[#16192C]">
+                    <Laptop className="h-4 w-4" />
+                  </span>
+                  <div className="font-display text-sm font-bold text-[#16192C]">
+                    System Project
+                  </div>
+                </div>
+
+                <p className="mt-2.5 text-xs leading-relaxed text-[#5E5246]">
+                  Develop and submit an original software, web application, or digital
+                  platform inspired by Rizal&apos;s ideals.
+                </p>
               </div>
-              <p className="mt-1 text-[11px] text-[#5E5246]">
-                Develop and submit an original software, web app, or digital platform inspired by Rizal&apos;s ideals.
-              </p>
-              {data?.finalsTrack?.track === "SYSTEM" && (
-                <span className="mt-3 inline-block rounded bg-[#16192C] px-2 py-0.5 text-[10px] font-bold text-[#D4AB50]">
-                  ✓ Current Selection
-                </span>
-              )}
             </button>
 
-            {/* OPTION 2: OPENLEARNING MODULE */}
+            {/* OPTION B: OPENLEARNING MODULE */}
             <button
               type="button"
               disabled={trackSelectionBusy}
@@ -1054,35 +1304,342 @@ export function StudentDashboardClient({
                   setTrackSelectionBusy(false);
                 }
               }}
-              className={`flex flex-col items-start rounded-lg border-2 p-4 text-left transition hover:shadow-md ${
+              className={`group flex flex-col justify-between border p-4 text-left transition cursor-pointer disabled:opacity-60 ${
                 data?.finalsTrack?.track === "OPENLEARNING_MODULE"
-                  ? "border-[#8A6923] bg-[#FFFBEB]"
-                  : "border-[#C6B393] bg-white hover:border-[#8A6923]"
+                  ? "border-[#8A6923] bg-[#FAF6EC] shadow-[3px_3px_0_rgba(138,105,35,0.18)]"
+                  : "border-[#C6B393] bg-white hover:border-[#8A6923] hover:bg-[#FFFBF3]"
               }`}
             >
-              <div className="text-2xl mb-1">📖</div>
-              <div className="font-display text-sm font-bold text-[#16192C]">
-                Option B: OpenLearning Module
+              <div>
+                <div className="flex items-center justify-between gap-2 border-b border-[#E5DAC6] pb-2.5">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#5E5246]">
+                    Option B
+                  </span>
+                  {data?.finalsTrack?.track === "OPENLEARNING_MODULE" && (
+                    <span className="inline-flex items-center gap-1 bg-[#8A6923] px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-white">
+                      <Check className="h-2.5 w-2.5" />
+                      Selected
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#C6B393] bg-[#EFE6D2] text-[#784F0F]">
+                    <BookOpen className="h-4 w-4" />
+                  </span>
+                  <div className="font-display text-sm font-bold text-[#16192C]">
+                    OpenLearning Module
+                  </div>
+                </div>
+
+                <p className="mt-2.5 text-xs leading-relaxed text-[#5E5246]">
+                  Complete an assigned academic module on OpenLearning configured by your
+                  instructor or administrator.
+                </p>
               </div>
-              <p className="mt-1 text-[11px] text-[#5E5246]">
-                Opt for the academic module track. Your teacher or admin will configure the specific module you need to finish.
-              </p>
-              {data?.finalsTrack?.track === "OPENLEARNING_MODULE" && (
-                <span className="mt-3 inline-block rounded bg-[#8A6923] px-2 py-0.5 text-[10px] font-bold text-white">
-                  ✓ Current Selection
-                </span>
-              )}
             </button>
           </div>
 
-          <div className="flex justify-end pt-2">
+          <div className="flex justify-end border-t border-[#E5DAC6] pt-3">
             <button
               type="button"
               onClick={() => setTrackModalOpen(false)}
-              className="btn-heritage-paper px-4 py-1.5 text-xs font-semibold"
+              className="btn-heritage-paper px-4 py-1.5 text-xs"
             >
               Close
             </button>
+          </div>
+        </div>
+      </ModalDrawer>
+
+      {/* CUSTOMIZE QUEST CARD MODAL WITH LIVE PREVIEW */}
+      <ModalDrawer
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        subtitle={data?.activeQuestCard?.title ?? "QUEST CARD"}
+        title="Customize My Quest Card"
+        maxWidthClass="max-w-4xl"
+        centered
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[#5E5246]">
+            Personalize the look of your Quest Card. Visual preferences are saved
+            only for your view and never change your tasks, deadlines, or earned stamps.
+          </p>
+
+          {customFeedback && (
+            <div
+              className={`border-l-4 px-3 py-2 text-xs font-semibold ${
+                customFeedback.type === "ok"
+                  ? "border-[#0E8F47] bg-[#DCFCE7] text-[#14532D]"
+                  : "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
+              }`}
+            >
+              {customFeedback.text}
+            </div>
+          )}
+
+          {/* Preset Themes */}
+          <div>
+            <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+              Theme Presets
+            </label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {CARD_THEME_PRESETS.map((preset) => {
+                const active = customDraft.themePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      setCustomDraft({
+                        themePreset: preset.themePreset,
+                        outerBgColor: preset.outerBgColor,
+                        surfaceBgColor: preset.surfaceBgColor,
+                        accentColor: preset.accentColor,
+                        borderStyle: preset.borderStyle,
+                        bannerStyle: preset.bannerStyle,
+                        showWatermark: preset.showWatermark,
+                      })
+                    }
+                    className={`flex items-center gap-2 border p-2 text-left text-xs transition cursor-pointer ${
+                      active
+                        ? "border-[#16192C] bg-[#EFE6D2] ring-2 ring-[#C59B42]"
+                        : "border-[#C6B393] bg-white hover:bg-[#FAF6EC]"
+                    }`}
+                  >
+                    <span
+                      style={{
+                        backgroundColor: preset.outerBgColor,
+                        borderColor: preset.accentColor,
+                      }}
+                      className="h-5 w-5 shrink-0 rounded-full border-2"
+                    />
+                    <span className="truncate font-bold text-[#16192C]">
+                      {preset.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Custom Color Controls */}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="flex items-center justify-between gap-2 border border-[#C6B393] bg-white px-3 py-2 text-xs">
+              <span className="font-bold text-[#5E5246]">Frame Color</span>
+              <input
+                type="color"
+                value={customDraft.outerBgColor}
+                onChange={(e) => scheduleColorUpdate("outerBgColor", e.target.value)}
+                className="h-6 w-8 cursor-pointer border-0 bg-transparent p-0"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 border border-[#C6B393] bg-white px-3 py-2 text-xs">
+              <span className="font-bold text-[#5E5246]">Paper Color</span>
+              <input
+                type="color"
+                value={customDraft.surfaceBgColor}
+                onChange={(e) => scheduleColorUpdate("surfaceBgColor", e.target.value)}
+                className="h-6 w-8 cursor-pointer border-0 bg-transparent p-0"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 border border-[#C6B393] bg-white px-3 py-2 text-xs">
+              <span className="font-bold text-[#5E5246]">Accent / Border</span>
+              <input
+                type="color"
+                value={customDraft.accentColor}
+                onChange={(e) => scheduleColorUpdate("accentColor", e.target.value)}
+                className="h-6 w-8 cursor-pointer border-0 bg-transparent p-0"
+              />
+            </label>
+          </div>
+
+          {/* Border, Banner & Watermark Controls */}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                Card Border
+              </label>
+              <select
+                value={customDraft.borderStyle}
+                onChange={(e) =>
+                  setCustomDraft((prev) => ({
+                    ...prev,
+                    themePreset: "custom",
+                    borderStyle: e.target.value as CardBorderStyle,
+                  }))
+                }
+                className="folio-input w-full px-2.5 py-1.5 text-xs font-semibold"
+              >
+                <option value="solid">Solid Frame</option>
+                <option value="double">Double Archival</option>
+                <option value="dashed">Dashed Postcard</option>
+                <option value="ornate">Ornate Double-Inset</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                Cover Backdrop
+              </label>
+              <select
+                value={customDraft.bannerStyle}
+                onChange={(e) =>
+                  setCustomDraft((prev) => ({
+                    ...prev,
+                    themePreset: "custom",
+                    bannerStyle: e.target.value as CardBannerStyle,
+                  }))
+                }
+                className="folio-input w-full px-2.5 py-1.5 text-xs font-semibold"
+              >
+                <option value="vintage-collage">Vintage Postcard Collage</option>
+                <option value="solid-crest">Solid Crest Ribbon</option>
+                <option value="minimal-stripe">Diagonal Stripe</option>
+                <option value="manila-grid">Manila Grid</option>
+              </select>
+            </div>
+            <label className="flex items-center gap-2 self-end border border-[#C6B393] bg-white px-3 py-1.5 text-xs font-semibold text-[#16192C] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={customDraft.showWatermark}
+                onChange={(e) =>
+                  setCustomDraft((prev) => ({
+                    ...prev,
+                    showWatermark: e.target.checked,
+                  }))
+                }
+                className="h-4 w-4 accent-[#0E8F47]"
+              />
+              Show Monument Watermark
+            </label>
+          </div>
+
+          {/* Live Preview */}
+          {data?.activeSection && (
+            <div className="space-y-2 border-t border-[#C6B393] pt-3">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Live Preview
+                </span>
+                <span className="font-mono text-[10px] text-[#7A6B5D]">
+                  Showing sample of your active card
+                </span>
+              </div>
+              <RizalQuestCardBoard
+                previewMode
+                studentName={`${initialUser.lastName}, ${initialUser.firstName}${
+                  initialUser.middleName ? ` ${initialUser.middleName}` : ""
+                }`}
+                studentNumber={initialUser.studentId}
+                courseCode={initialUser.courseCode}
+                sectionCode={data.activeSection.code}
+                term={data.activeSection.term}
+                cardTitle={data.activeQuestCard?.title ?? "QUEST CARD"}
+                cardSubtitle={
+                  data.activeQuestCard?.subtitle ?? "Life and Works of Rizal"
+                }
+                defaultStampId={
+                  data.activeQuestCard?.defaultStampId ?? "rizal-piso"
+                }
+                customization={customDraft}
+                quests={previewQuests}
+                statusByQuestId={previewStatusMap}
+                stampIdByQuestId={previewStampIdMap}
+                onSelectQuest={noopSelectQuest}
+              />
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#C6B393] pt-3">
+            <button
+              type="button"
+              disabled={customBusy || !data?.activeQuestCard}
+              onClick={async () => {
+                if (!sectionId || !data?.activeQuestCard) return;
+                setCustomBusy(true);
+                setCustomFeedback(null);
+                try {
+                  const res = await apiFetch(
+                    `/api/questcard/customize?sectionId=${encodeURIComponent(
+                      sectionId
+                    )}&questCardId=${encodeURIComponent(data.activeQuestCard.id)}`,
+                    { method: "DELETE" }
+                  );
+                  if (!res.ok) {
+                    setCustomFeedback({
+                      type: "err",
+                      text: res.data?.error || "Could not reset card style.",
+                    });
+                    return;
+                  }
+                  if (res.data?.customization) {
+                    setCustomDraft(
+                      res.data.customization as StudentCardCustomization
+                    );
+                  }
+                  setCustomFeedback({
+                    type: "ok",
+                    text: "Reset to the default Quest Card style.",
+                  });
+                  await loadQuestCard(sectionId, data.activeQuestCard.id);
+                } finally {
+                  setCustomBusy(false);
+                }
+              }}
+              className="btn-heritage-paper inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset to Default
+            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCustomizeOpen(false)}
+                className="btn-heritage-paper px-4 py-2 text-xs font-semibold"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={customBusy || !data?.activeQuestCard}
+                onClick={async () => {
+                  if (!sectionId || !data?.activeQuestCard) return;
+                  setCustomBusy(true);
+                  setCustomFeedback(null);
+                  try {
+                    const res = await apiFetch("/api/questcard/customize", {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        sectionId,
+                        questCardId: data.activeQuestCard.id,
+                        ...customDraft,
+                      }),
+                    });
+                    if (!res.ok) {
+                      setCustomFeedback({
+                        type: "err",
+                        text: res.data?.error || "Could not save card style.",
+                      });
+                      return;
+                    }
+                    setCustomFeedback({
+                      type: "ok",
+                      text: "Your Quest Card customization has been saved!",
+                    });
+                    await loadQuestCard(sectionId, data.activeQuestCard.id);
+                  } finally {
+                    setCustomBusy(false);
+                  }
+                }}
+                className="btn-heritage-primary px-4 py-2 text-xs font-bold disabled:opacity-50"
+              >
+                {customBusy ? "Saving..." : "Save Card Style"}
+              </button>
+            </div>
           </div>
         </div>
       </ModalDrawer>

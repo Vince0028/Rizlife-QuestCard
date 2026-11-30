@@ -8,7 +8,6 @@ import {
   Layers,
   Plus,
   RefreshCw,
-  Settings,
   Shield,
   Trash2,
   UserPlus,
@@ -28,11 +27,9 @@ import {
   TeacherWorkspace,
   VintageShell,
 } from "@rizlife/shared/ui";
-import {
-  DIGEST_CRON_SCHEDULE_UTC,
-  DIGEST_SCHEDULE_LABEL,
-  type RoleValue,
-  type SessionPayload,
+import type {
+  RoleValue,
+  SessionPayload,
 } from "@rizlife/shared/types";
 import type {
   AdminUserRow,
@@ -74,12 +71,6 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
   const [secTerm, setSecTerm] = useState("Term 2 AY 2026-2027");
   const [secTeacherId, setSecTeacherId] = useState("");
   const [showCreateSectionModal, setShowCreateSectionModal] = useState(false);
-
-  // Settings form
-  const [settingsForm, setSettingsForm] = useState<
-    AdminOverviewResponse["settings"] | null
-  >(null);
-  const [settingsBusy, setSettingsBusy] = useState(false);
 
   // Edit User & Edit Section drawers
   const [editUserTarget, setEditUserTarget] = useState<AdminUserRow | null>(null);
@@ -148,7 +139,6 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
       if (res.ok) {
         const json = res.data as AdminOverviewResponse;
         setData(json);
-        setSettingsForm(json.settings);
         setSecTerm(json.settings.activeTerm);
       }
     } finally {
@@ -171,9 +161,8 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
     return data.users.filter((u) => {
       if (roleFilter !== "ALL" && u.role !== roleFilter) return false;
       if (!q) return true;
-      return `${u.lastName} ${u.firstName} ${u.middleName ?? ""} ${u.email} ${
-        u.studentId ?? ""
-      }`
+      return `${u.lastName} ${u.firstName} ${u.middleName ?? ""} ${u.email} ${u.studentId ?? ""
+        }`
         .toLowerCase()
         .includes(q);
     });
@@ -441,9 +430,8 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
   function handleDeleteSection(sec: AdminSectionRow) {
     askConfirm({
       title: `Delete Section ${sec.code}?`,
-      description: `This permanently deletes section ${sec.code} (${sec.term}) along with its ${
-        sec._count?.quests ?? 0
-      } quests, ${sec._count?.enrollments ?? 0} student enrollments, and all submission logs.`,
+      description: `This permanently deletes section ${sec.code} (${sec.term}) along with its ${sec._count?.quests ?? 0
+        } quests, ${sec._count?.enrollments ?? 0} student enrollments, and all submission logs.`,
       highlightText: `${sec.code} - ${sec.name} (${sec.term})`,
       confirmLabel: "Yes, Delete Section",
       variant: "danger",
@@ -457,38 +445,6 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
           await loadOverview();
         } else {
           showToast("err", "Failed to delete section.");
-        }
-      },
-    });
-  }
-
-  function handleSaveSettings(e: React.FormEvent) {
-    e.preventDefault();
-    if (!settingsForm) return;
-    askConfirm({
-      title: "Save Global System Settings?",
-      description:
-        "These settings control active academic term defaults, email delivery mode, and allowed APC domains across all portals.",
-      highlightText: `${settingsForm.activeTerm} • Email Mode: ${settingsForm.emailProvider.toUpperCase()}`,
-      confirmLabel: "Save Global Settings",
-      variant: "primary",
-      onConfirm: async () => {
-        setSettingsBusy(true);
-        try {
-          const res = await apiFetch("/api/admin/settings", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(settingsForm),
-          });
-          const json = res.data;
-          if (!res.ok) {
-            showToast("err", json.error || "Failed to save system settings.");
-          } else {
-            showToast("ok", "Global RizLife system settings updated.");
-            await loadOverview();
-          }
-        } finally {
-          setSettingsBusy(false);
         }
       },
     });
@@ -528,11 +484,6 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
           badge: data?.sections.length,
         },
         {
-          key: "settings",
-          label: "Global & Email",
-          icon: <Settings className="h-4 w-4" />,
-        },
-        {
           key: "override",
           label: "Teacher Override",
           icon: <Wrench className="h-4 w-4" />,
@@ -546,22 +497,22 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
       statPlaques={
         data
           ? [
-              {
-                label: "Students",
-                value: data.metrics.totalStudents,
-                icon: "sun",
-              },
-              {
-                label: "Teachers",
-                value: data.metrics.totalTeachers,
-                icon: "seal",
-              },
-              {
-                label: "Sections",
-                value: data.metrics.totalSections,
-                icon: "scroll",
-              },
-            ]
+            {
+              label: "Students",
+              value: data.metrics.totalStudents,
+              icon: "sun",
+            },
+            {
+              label: "Teachers",
+              value: data.metrics.totalTeachers,
+              icon: "seal",
+            },
+            {
+              label: "Sections",
+              value: data.metrics.totalSections,
+              icon: "scroll",
+            },
+          ]
           : []
       }
       rightSlot={
@@ -578,11 +529,10 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
       <div className="space-y-5">
         {banner && (
           <div
-            className={`flex items-center justify-between border-l-4 px-4 py-3 text-sm font-semibold ${
-              banner.type === "ok"
-                ? "border-[#0E8F47] bg-[#DCFCE7] text-[#14532D]"
-                : "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
-            }`}
+            className={`flex items-center justify-between border-l-4 px-4 py-3 text-sm font-semibold ${banner.type === "ok"
+              ? "border-[#0E8F47] bg-[#DCFCE7] text-[#14532D]"
+              : "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
+              }`}
           >
             <span>{banner.text}</span>
             <button
@@ -642,13 +592,12 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                     {m.label}
                   </div>
                   <div
-                    className={`mt-1 font-mono text-3xl font-extrabold ${
-                      m.tone === "green"
-                        ? "text-[#0E8F47]"
-                        : m.tone === "brass"
+                    className={`mt-1 font-mono text-3xl font-extrabold ${m.tone === "green"
+                      ? "text-[#0E8F47]"
+                      : m.tone === "brass"
                         ? "text-[#8A6923]"
                         : "text-[#16192C]"
-                    }`}
+                      }`}
                   >
                     {m.value}
                   </div>
@@ -681,17 +630,16 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                   <div className="flex items-center justify-between border border-[#C6B393] bg-white px-3.5 py-2.5">
                     <span className="text-[#5E5246]">APC Microsoft Entra ID SSO</span>
                     <span
-                      className={`border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
-                        data.envStatus.microsoftSsoConfigured
-                          ? "border-[#0E8F47] bg-[#DCFCE7] text-[#09592C]"
-                          : "border-[#D4AB50] bg-[#FEF3C7] text-[#78350F]"
-                      }`}
+                      className={`border px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase ${data.envStatus.microsoftSsoConfigured
+                        ? "border-[#0E8F47] bg-[#DCFCE7] text-[#09592C]"
+                        : "border-[#D4AB50] bg-[#FEF3C7] text-[#78350F]"
+                        }`}
                     >
                       {!data.envStatus.microsoftSsoConfigured
                         ? "Awaiting IT Tenant Keys"
                         : data.settings.microsoftSsoEnabled
-                        ? "On"
-                        : "Configured, Off"}
+                          ? "On"
+                          : "Configured, Off"}
                     </span>
                   </div>
                 </div>
@@ -801,13 +749,12 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                     <tr key={u.id} className="border-b border-[#EFE6D2]">
                       <td className="px-3 py-2">
                         <span
-                          className={`inline-flex items-center gap-1 border px-2 py-0.5 font-mono text-[10px] font-bold ${
-                            u.role === "ADMIN"
-                              ? "border-[#16192C] bg-[#16192C] text-[#D4AB50]"
-                              : u.role === "TEACHER"
+                          className={`inline-flex items-center gap-1 border px-2 py-0.5 font-mono text-[10px] font-bold ${u.role === "ADMIN"
+                            ? "border-[#16192C] bg-[#16192C] text-[#D4AB50]"
+                            : u.role === "TEACHER"
                               ? "border-[#0E8F47] bg-[#DCFCE7] text-[#09592C]"
                               : "border-[#C6B393] bg-[#EFE6D2] text-[#4A4540]"
-                          }`}
+                            }`}
                         >
                           {u.role === "ADMIN" && <Shield className="h-2.5 w-2.5" />}
                           {u.role}
@@ -832,11 +779,10 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                         <button
                           type="button"
                           onClick={() => handleToggleUserActive(u)}
-                          className={`border px-2 py-0.5 font-mono text-[10px] font-bold cursor-pointer ${
-                            u.isActive
-                              ? "border-[#0E8F47] bg-[#DCFCE7] text-[#09592C]"
-                              : "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
-                          }`}
+                          className={`border px-2 py-0.5 font-mono text-[10px] font-bold cursor-pointer ${u.isActive
+                            ? "border-[#0E8F47] bg-[#DCFCE7] text-[#09592C]"
+                            : "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
+                            }`}
                         >
                           {u.isActive ? "ACTIVE" : "INACTIVE"}
                         </button>
@@ -936,125 +882,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
           </div>
         )}
 
-        {/* TAB 4: GLOBAL SYSTEM & EMAIL SETTINGS */}
-        {data && settingsForm && tab === "settings" && (
-          <div className="max-w-xl">
-            <form onSubmit={handleSaveSettings} className="folio-panel p-5 space-y-4">
-              <div className="flex items-center gap-2.5">
-                <LamparillaWreathWatermark className="h-8 w-8" />
-                <h2 className="font-display text-lg font-bold text-[#16192C]">
-                  Academic Term &amp; Batch Email Settings
-                </h2>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Active Term
-                </label>
-                <input
-                  required
-                  value={settingsForm.activeTerm}
-                  onChange={(e) =>
-                    setSettingsForm({ ...settingsForm, activeTerm: e.target.value })
-                  }
-                  className="folio-input w-full px-3 py-2 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Students Needed Before Sending 1 Combined Email
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={200}
-                  value={settingsForm.defaultDigestThreshold}
-                  onChange={(e) =>
-                    setSettingsForm({
-                      ...settingsForm,
-                      defaultDigestThreshold: Number(e.target.value),
-                    })
-                  }
-                  className="folio-input w-full px-3 py-2 font-mono text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Email Mode
-                </label>
-                <select
-                  value={settingsForm.emailProvider}
-                  onChange={(e) =>
-                    setSettingsForm({
-                      ...settingsForm,
-                      emailProvider: e.target.value as "preview" | "resend" | "smtp",
-                    })
-                  }
-                  className="folio-input w-full px-3 py-2 text-xs font-bold"
-                >
-                  <option value="preview">
-                    Preview Mode (No SMTP needed)
-                  </option>
-                  <option value="resend">Resend API</option>
-                  <option value="smtp">SMTP / Outlook Relay</option>
-                </select>
-                {settingsForm.emailProvider === "resend" && !data.envStatus.resendConfigured && (
-                  <p className="mt-1 text-[11px] font-semibold text-[#A92B2C]">
-                    RESEND_API_KEY isn&apos;t set on this deployment: digests will fail and stay queued.
-                  </p>
-                )}
-                {settingsForm.emailProvider === "smtp" && !data.envStatus.smtpConfigured && (
-                  <p className="mt-1 text-[11px] font-semibold text-[#A92B2C]">
-                    SMTP_HOST / SMTP_USER / SMTP_PASS aren&apos;t all set: digests will fail and stay queued.
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Scheduled Digest
-                </span>
-                <div className="folio-tonal px-3 py-2 text-xs text-[#16192C]">
-                  {DIGEST_SCHEDULE_LABEL}{" "}
-                  <span className="font-mono text-[10px] text-[#5E5246]">
-                    (cron {DIGEST_CRON_SCHEDULE_UTC} UTC, set in apps/teacher/vercel.json)
-                  </span>
-                </div>
-              </div>
-
-              <label className="flex items-start gap-2.5 text-xs text-[#16192C]">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={settingsForm.microsoftSsoEnabled}
-                  onChange={(e) =>
-                    setSettingsForm({ ...settingsForm, microsoftSsoEnabled: e.target.checked })
-                  }
-                />
-                <span>
-                  <span className="font-bold">Allow &quot;Sign in with APC Microsoft Account&quot;</span>
-                  <span className="block text-[11px] text-[#5E5246]">
-                    {data.envStatus.microsoftSsoConfigured
-                      ? "Entra ID keys are configured. This switch shows or hides the button on all 3 portals."
-                      : "Has no effect until IT provides the AZURE_AD_* keys for this deployment."}
-                  </span>
-                </span>
-              </label>
-
-              <button
-                type="submit"
-                disabled={settingsBusy}
-                className="btn-heritage-primary px-4 py-2.5 text-xs"
-              >
-                {settingsBusy ? "Saving..." : "Save Settings"}
-              </button>
-            </form>
-          </div>
-        )}
-
-        {/* TAB 5: FULL TEACHER OVERRIDE WORKSPACE */}
+        {/* TAB 4: FULL TEACHER OVERRIDE WORKSPACE */}
         {data && tab === "override" && (
           <TeacherWorkspace
             apiBase="/api/workspace"
@@ -1194,11 +1022,10 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                         {sec.code} ({sec.term})
                       </span>
                       <span
-                        className={`text-[10px] ${
-                          sec.teacherId
-                            ? "text-[#5E5246]"
-                            : "font-bold text-[#8A6923]"
-                        }`}
+                        className={`text-[10px] ${sec.teacherId
+                          ? "text-[#5E5246]"
+                          : "font-bold text-[#8A6923]"
+                          }`}
                       >
                         {sec.teacherId ? "Has teacher" : "Unassigned"}
                       </span>

@@ -18,9 +18,11 @@ import { notifyStudentSchema, updateEnrollmentTrackSchema } from "./validation";
 import {
   bulkImportStudentsForSection,
   createManagedQuest,
+  createManagedQuestCard,
   createManagedSection,
   createOrEnrollStudent,
   deleteManagedQuest,
+  deleteManagedQuestCard,
   deleteManagedSection,
   exportSectionTrackerFile,
   getDigestLogPreview,
@@ -151,6 +153,23 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
           },
         });
       }),
+    },
+
+    // /api/workspace/quest-cards
+    questCards: {
+      POST: guard(async ({ req, session }) =>
+        Response.json(
+          { questCard: await createManagedQuestCard(await readJson(req), session) },
+          { status: 201 }
+        )
+      ),
+    },
+
+    // /api/workspace/quest-cards/[questCardId]
+    questCard: {
+      DELETE: guard<{ questCardId: string }>(async ({ params, session }) =>
+        Response.json(await deleteManagedQuestCard(params.questCardId, session))
+      ),
     },
 
     // /api/workspace/quests

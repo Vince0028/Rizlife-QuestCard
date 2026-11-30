@@ -85,7 +85,7 @@ export function TeacherDashboardClient({
         },
         {
           key: "tracker",
-          label: "Excel Tracker",
+          label: "Task Tracker",
           icon: <FileSpreadsheet className="h-4 w-4" />,
         },
         {

@@ -33,6 +33,15 @@ import {
   parseStudentImportFile,
   parseStudentImportWorkbook,
 } from "../excel";
+import { CARD_THEME_PRESETS, DEFAULT_STAMPS } from "../quest-card-presets";
+import {
+  createManagedQuestCard,
+  deleteManagedQuestCard,
+  ensureDefaultQuestCardForSection,
+  resetStudentQuestCardCustomization,
+  saveStudentQuestCardCustomization,
+} from "../workspace-service";
+import { prisma } from "../db";
 
 async function run() {
   console.log("Running RizLife QuestCard core verification suite...");
@@ -296,6 +305,103 @@ async function run() {
 
   // 15. Login enumeration/lockout/throttle, temp passwords, policy, API gate, rotation
   await runAuthHardeningChecks();
+
+  // 16. 10 Default Stamps, 1 Default Quest Card + Multi-Card Creation, and Student Card Customization
+  {
+    assert.equal(DEFAULT_STAMPS.length, 10, "Must provide 10 distinct default stamps");
+    const stampIds = new Set(DEFAULT_STAMPS.map((s) => s.id));
+    assert.equal(stampIds.size, 10, "All 10 default stamps must have unique IDs");
+    assert.ok(CARD_THEME_PRESETS.length >= 6, "Must provide student card theme presets");
+
+    const qcTeacher = await prisma.user.create({
+      data: {
+        id: "qc_teacher",
+        firstName: "Card",
+        lastName: "Teacher",
+        email: "qc.teacher@apc.edu.ph",
+        role: "TEACHER",
+      },
+    });
+    const qcStudent = await prisma.user.create({
+      data: {
+        id: "qc_student",
+        firstName: "Card",
+        lastName: "Student",
+        email: "qc.student@student.apc.edu.ph",
+        studentId: "2099-970001",
+        role: "STUDENT",
+      },
+    });
+    const qcSec = await prisma.section.create({
+      data: { code: "QC101", name: "Quest Card Section", term: "T", teacherId: qcTeacher.id },
+    });
+    await prisma.enrollment.create({
+      data: { studentId: qcStudent.id, sectionId: qcSec.id },
+    });
+
+    // Exactly 1 default quest card is initialized automatically
+    const initialCards = await ensureDefaultQuestCardForSection(qcSec.id);
+    assert.equal(initialCards.length, 1, "Exactly 1 default quest card initialized");
+    assert.equal(initialCards[0].isDefault, true);
+
+    // Teacher can create additional quest cards
+    const teacherSession = {
+      userId: qcTeacher.id,
+      email: qcTeacher.email,
+      role: "TEACHER" as const,
+      firstName: "Card",
+      lastName: "Teacher",
+      studentId: null,
+      courseCode: null,
+      mustChangePassword: false,
+      portal: "teacher" as const,
+    };
+    const extraCard = await createManagedQuestCard(
+      {
+        sectionId: qcSec.id,
+        title: "FINALS QUEST CARD",
+        subtitle: "Capstone Milestones",
+        defaultStampId: "gold-medal",
+        themePreset: "midnight-ilustrado",
+        isDefault: false,
+      },
+      teacherSession
+    );
+    assert.equal(extraCard.title, "FINALS QUEST CARD");
+    assert.equal(extraCard.defaultStampId, "gold-medal");
+    assert.equal(extraCard.isDefault, false);
+
+    // Student can save and reset visual customization on their own card
+    const savedCustom = await saveStudentQuestCardCustomization({
+      studentUserId: qcStudent.id,
+      rawBody: {
+        sectionId: qcSec.id,
+        questCardId: initialCards[0].id,
+        themePreset: "emerald-kalayaan",
+        outerBgColor: "#1E4D3B",
+        surfaceBgColor: "#F4F8F4",
+        accentColor: "#0E8F47",
+        borderStyle: "ornate",
+        bannerStyle: "manila-grid",
+        showWatermark: false,
+      },
+    });
+    assert.equal(savedCustom.outerBgColor, "#1E4D3B");
+    assert.equal(savedCustom.borderStyle, "ornate");
+    assert.equal(savedCustom.showWatermark, false);
+
+    const resetCustom = await resetStudentQuestCardCustomization({
+      studentUserId: qcStudent.id,
+      sectionId: qcSec.id,
+      questCardId: initialCards[0].id,
+    });
+    assert.equal(resetCustom.themePreset, "heritage-parchment");
+    assert.equal(resetCustom.showWatermark, true);
+
+    // Non-default card can be deleted
+    const delRes = await deleteManagedQuestCard(extraCard.id, teacherSession);
+    assert.equal(delRes.deleted, true);
+  }
 
   // 17. Brevo student reminder validation and safe fallback
   const validNotify = notifyStudentSchema.safeParse({

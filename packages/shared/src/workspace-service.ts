@@ -12,17 +12,26 @@ import {
   parseStudentImportFile,
 } from "./excel";
 import {
+  createQuestCardSchema,
   createSectionSchema,
   createStudentSchema,
   notifyStudentSchema,
   type NotifyStudentInput,
   questPayloadSchema,
   reviewSubmissionSchema,
+  studentCardCustomizationSchema,
   submitQuestSchema,
   updateSectionSettingsSchema,
   updateStudentSchema,
   validateSubmissionUrl,
 } from "./validation";
+import {
+  DEFAULT_QUEST_CARD_PRESET,
+  DEFAULT_STAMPS,
+  DEFAULT_STAMP_ID,
+  getCardThemePreset,
+  getStampPreset,
+} from "./quest-card-presets";
 import { sendStudentReminderEmail } from "./brevo";
 import type { RoleValue, SessionPayload, SubmissionStatusValue } from "./types";
 
@@ -172,14 +181,242 @@ export async function listManageableSections(user: SessionPayload) {
   });
 }
 
+/**
+ * Ensures a section always has at least 1 default QuestCard initialized.
+ * Returns all quest cards for the section ordered with the default card first.
+ */
+export async function ensureDefaultQuestCardForSection(sectionId: string) {
+  let cards = await prisma.questCard.findMany({
+    where: { sectionId },
+    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+  });
+
+  if (cards.length === 0) {
+    const created = await prisma.questCard.create({
+      data: {
+        sectionId,
+        title: DEFAULT_QUEST_CARD_PRESET.title,
+        subtitle: DEFAULT_QUEST_CARD_PRESET.subtitle,
+        description: DEFAULT_QUEST_CARD_PRESET.description,
+        defaultStampId: DEFAULT_QUEST_CARD_PRESET.defaultStampId,
+        themePreset: DEFAULT_QUEST_CARD_PRESET.themePreset,
+        isDefault: true,
+      },
+    });
+    cards = [created];
+  }
+
+  return cards;
+}
+
+export async function createManagedQuestCard(
+  rawBody: unknown,
+  user: SessionPayload
+) {
+  const parsed = createQuestCardSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw clientError(
+      parsed.error.issues[0]?.message || "Invalid quest card input.",
+      400
+    );
+  }
+
+  const {
+    sectionId,
+    title,
+    subtitle,
+    description,
+    defaultStampId,
+    themePreset,
+    isDefault,
+  } = parsed.data;
+
+  await assertSectionAccess(sectionId, user);
+  await ensureDefaultQuestCardForSection(sectionId);
+
+  const validStamp = getStampPreset(defaultStampId);
+  const validTheme = getCardThemePreset(themePreset);
+
+  if (isDefault) {
+    await prisma.questCard.updateMany({
+      where: { sectionId, isDefault: true },
+      data: { isDefault: false },
+    });
+  }
+
+  const card = await prisma.questCard.create({
+    data: {
+      sectionId,
+      title,
+      subtitle,
+      description: description?.trim() || null,
+      defaultStampId: validStamp.id,
+      themePreset: validTheme.id,
+      isDefault: Boolean(isDefault),
+    },
+  });
+
+  return {
+    id: card.id,
+    sectionId: card.sectionId,
+    title: card.title,
+    subtitle: card.subtitle,
+    description: card.description,
+    defaultStampId: card.defaultStampId,
+    themePreset: card.themePreset,
+    isDefault: card.isDefault,
+    createdAt: card.createdAt.toISOString(),
+  };
+}
+
+export async function deleteManagedQuestCard(
+  questCardId: string,
+  user: SessionPayload
+) {
+  const card = await prisma.questCard.findUnique({ where: { id: questCardId } });
+  if (!card) {
+    throw clientError("Quest card not found.", 404);
+  }
+  await assertSectionAccess(card.sectionId, user);
+
+  if (card.isDefault) {
+    throw clientError(
+      "The default quest card cannot be deleted. Create another card or set another card as default first.",
+      400
+    );
+  }
+
+  await prisma.questCard.delete({ where: { id: questCardId } });
+  return { deleted: true };
+}
+
+export async function saveStudentQuestCardCustomization(params: {
+  studentUserId: string;
+  rawBody: unknown;
+}) {
+  const parsed = studentCardCustomizationSchema.safeParse(params.rawBody);
+  if (!parsed.success) {
+    throw clientError(
+      parsed.error.issues[0]?.message || "Invalid card customization settings.",
+      400
+    );
+  }
+
+  const {
+    sectionId,
+    questCardId,
+    themePreset,
+    outerBgColor,
+    surfaceBgColor,
+    accentColor,
+    borderStyle,
+    bannerStyle,
+    showWatermark,
+  } = parsed.data;
+
+  const enrollment = await prisma.enrollment.findUnique({
+    where: {
+      studentId_sectionId: { studentId: params.studentUserId, sectionId },
+    },
+  });
+  if (!enrollment) {
+    throw clientError("You are not enrolled in this section.", 403);
+  }
+
+  const card = await prisma.questCard.findUnique({ where: { id: questCardId } });
+  if (!card || card.sectionId !== sectionId) {
+    throw clientError("Quest card not found in this section.", 404);
+  }
+
+  const saved = await prisma.studentQuestCardCustomization.upsert({
+    where: {
+      studentId_questCardId: {
+        studentId: params.studentUserId,
+        questCardId,
+      },
+    },
+    update: {
+      themePreset,
+      outerBgColor,
+      surfaceBgColor,
+      accentColor,
+      borderStyle,
+      bannerStyle,
+      showWatermark,
+    },
+    create: {
+      studentId: params.studentUserId,
+      questCardId,
+      themePreset,
+      outerBgColor,
+      surfaceBgColor,
+      accentColor,
+      borderStyle,
+      bannerStyle,
+      showWatermark,
+    },
+  });
+
+  return {
+    themePreset: saved.themePreset,
+    outerBgColor: saved.outerBgColor,
+    surfaceBgColor: saved.surfaceBgColor,
+    accentColor: saved.accentColor,
+    borderStyle: saved.borderStyle,
+    bannerStyle: saved.bannerStyle,
+    showWatermark: saved.showWatermark,
+  };
+}
+
+export async function resetStudentQuestCardCustomization(params: {
+  studentUserId: string;
+  sectionId: string;
+  questCardId: string;
+}) {
+  const enrollment = await prisma.enrollment.findUnique({
+    where: {
+      studentId_sectionId: {
+        studentId: params.studentUserId,
+        sectionId: params.sectionId,
+      },
+    },
+  });
+  if (!enrollment) {
+    throw clientError("You are not enrolled in this section.", 403);
+  }
+
+  await prisma.studentQuestCardCustomization.deleteMany({
+    where: {
+      studentId: params.studentUserId,
+      questCardId: params.questCardId,
+    },
+  });
+
+  const card = await prisma.questCard.findUnique({
+    where: { id: params.questCardId },
+  });
+  const baseTheme = getCardThemePreset(card?.themePreset);
+
+  return {
+    themePreset: baseTheme.themePreset,
+    outerBgColor: baseTheme.outerBgColor,
+    surfaceBgColor: baseTheme.surfaceBgColor,
+    accentColor: baseTheme.accentColor,
+    borderStyle: baseTheme.borderStyle,
+    bannerStyle: baseTheme.bannerStyle,
+    showWatermark: baseTheme.showWatermark,
+  };
+}
+
 export async function getSectionWorkspaceData(
   sectionId: string,
   user: SessionPayload
 ) {
   const section = await assertSectionAccess(sectionId, user);
 
-  const [quests, enrollments, submissions, digestQueue, digestLogs, lastSentLog] =
+  const [questCards, quests, enrollments, submissions, digestQueue, digestLogs, lastSentLog] =
     await Promise.all([
+      ensureDefaultQuestCardForSection(sectionId),
       prisma.quest.findMany({
         where: { sectionId },
         orderBy: { taskNumber: "asc" },
@@ -290,9 +527,22 @@ export async function getSectionWorkspaceData(
       // Latest digest actually emailed (Section.lastDigestSentAt is the last *attempt*).
       lastDigestSentAt: lastSentLog ? lastSentLog.sentAt.toISOString() : null,
     },
+    questCards: questCards.map((c) => ({
+      id: c.id,
+      sectionId: c.sectionId,
+      title: c.title,
+      subtitle: c.subtitle,
+      description: c.description,
+      defaultStampId: c.defaultStampId,
+      themePreset: c.themePreset,
+      isDefault: c.isDefault,
+      createdAt: c.createdAt.toISOString(),
+    })),
+    defaultStamps: DEFAULT_STAMPS,
     quests: quests.map((q) => ({
       id: q.id,
       sectionId: q.sectionId,
+      questCardId: q.questCardId ?? null,
       taskNumber: q.taskNumber,
       title: q.title,
       description: q.description,
@@ -309,6 +559,7 @@ export async function getSectionWorkspaceData(
       submissionUrl: s.submissionUrl,
       studentNote: s.studentNote,
       status: s.status as SubmissionStatusValue,
+      stampId: s.stampId ?? null,
       teacherFeedback: s.teacherFeedback,
       firstSubmittedAt: s.firstSubmittedAt
         ? s.firstSubmittedAt.toISOString()
@@ -458,6 +709,7 @@ export async function createManagedQuest(
   return prisma.quest.create({
     data: {
       sectionId: parsed.data.sectionId,
+      questCardId: parsed.data.questCardId || null,
       taskNumber,
       title: parsed.data.title,
       description: parsed.data.description,
@@ -612,7 +864,7 @@ export async function reviewOrStampSubmission(
     );
   }
 
-  const { questId, studentId, action, teacherFeedback, submissionUrl } =
+  const { questId, studentId, action, stampId, teacherFeedback, submissionUrl } =
     parsed.data;
 
   const quest = await prisma.quest.findUnique({ where: { id: questId } });
@@ -659,10 +911,25 @@ export async function reviewOrStampSubmission(
   const now = new Date();
 
   if (action === "STAMP" && existing) {
+    let fallbackStampId = existing.stampId ?? DEFAULT_STAMP_ID;
+    if (!stampId && !existing.stampId) {
+      const card = quest.questCardId
+        ? await prisma.questCard.findUnique({ where: { id: quest.questCardId } })
+        : await prisma.questCard.findFirst({
+            where: { sectionId: quest.sectionId, isDefault: true },
+          });
+      if (card?.defaultStampId) {
+        fallbackStampId = card.defaultStampId;
+      }
+    }
+    const resolvedStampId = stampId
+      ? getStampPreset(stampId).id
+      : getStampPreset(fallbackStampId).id;
     return prisma.submission.update({
       where: { id: existing.id },
       data: {
         status: "STAMPED",
+        stampId: resolvedStampId,
         teacherFeedback: teacherFeedback ?? existing.teacherFeedback ?? null,
         firstSubmittedAt: existing.firstSubmittedAt ?? existing.submittedAt ?? now,
         submittedAt: existing.submittedAt ?? now,
@@ -678,6 +945,7 @@ export async function reviewOrStampSubmission(
       where: { id: existing.id },
       data: {
         status: "NEEDS_REVISION",
+        stampId: null,
         teacherFeedback:
           teacherFeedback?.trim() || "Please revise your submission and resubmit.",
         stampedAt: null,
@@ -693,6 +961,7 @@ export async function reviewOrStampSubmission(
       where: { id: existing.id },
       data: {
         status: "NOT_STARTED",
+        stampId: null,
         submissionUrl: null,
         studentNote: null,
         firstSubmittedAt: null,
