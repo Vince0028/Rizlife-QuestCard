@@ -217,10 +217,13 @@ export function TeacherWorkspace({
   const [showUploadStudentsModal, setShowUploadStudentsModal] = useState(false);
 
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [importFileError, setImportFileError] = useState<string | null>(null);
+  const [importDragActive, setImportDragActive] = useState(false);
   const [importReport, setImportReport] = useState<{
     totalParsed: number;
     createdCount: number;
     enrolledExistingCount: number;
+    updatedCount?: number;
     skippedCount: number;
     errors: { rowNumber: number; message: string }[];
   } | null>(null);
@@ -649,9 +652,8 @@ export function TeacherWorkspace({
         return false;
       }
       if (!q) return true;
-      const full = `${st.lastName} ${st.firstName} ${st.middleName ?? ""} ${
-        st.studentId ?? ""
-      } ${st.email}`.toLowerCase();
+      const full = `${st.lastName} ${st.firstName} ${st.middleName ?? ""} ${st.studentId ?? ""
+        } ${st.email}`.toLowerCase();
       return full.includes(q);
     });
   }, [workspace, trackerSearch, trackerCourseFilter]);
@@ -671,11 +673,11 @@ export function TeacherWorkspace({
           submissions: prev.submissions.map((s) =>
             s.questId === questId && s.studentId === studentId
               ? {
-                  ...s,
-                  status: nextStatus,
-                  teacherFeedback: feedback || s.teacherFeedback,
-                  stampedAt: nextStatus === "STAMPED" ? nowIso : null,
-                }
+                ...s,
+                status: nextStatus,
+                teacherFeedback: feedback || s.teacherFeedback,
+                stampedAt: nextStatus === "STAMPED" ? nowIso : null,
+              }
               : s
           ),
         };
@@ -917,8 +919,8 @@ export function TeacherWorkspace({
         action === "STAMP"
           ? "STAMPED"
           : action === "NEEDS_REVISION"
-          ? "NEEDS_REVISION"
-          : "NOT_STARTED",
+            ? "NEEDS_REVISION"
+            : "NOT_STARTED",
         feedbackText
       );
       if (action === "STAMP") {
@@ -1210,11 +1212,9 @@ export function TeacherWorkspace({
     if (!workspace) return;
     askConfirm({
       title: "Send Combined Summary Email Now?",
-      description: `This will bundle all ${
-        workspace.digestQueue?.pendingCount ?? 0
-      } waiting student submission request(s) into 1 summary email for ${
-        workspace.section.teacherEmail || "the assigned teacher"
-      }.`,
+      description: `This will bundle all ${workspace.digestQueue?.pendingCount ?? 0
+        } waiting student submission request(s) into 1 summary email for ${workspace.section.teacherEmail || "the assigned teacher"
+        }.`,
       highlightText: workspace.digestQueue?.subject || undefined,
       confirmLabel: "Send Summary Email",
       variant: "primary",
@@ -1303,10 +1303,36 @@ export function TeacherWorkspace({
     }
   }
 
+  function selectImportFile(candidate: File | null) {
+    setImportFileError(null);
+    if (!candidate) {
+      setImportFile(null);
+      return;
+    }
+    const lowerName = candidate.name.toLowerCase();
+    if (!lowerName.endsWith(".xlsx") && !lowerName.endsWith(".csv")) {
+      setImportFile(null);
+      setImportFileError("Only .xlsx (Excel) or .csv spreadsheet files are accepted.");
+      return;
+    }
+    if (candidate.size === 0) {
+      setImportFile(null);
+      setImportFileError("Selected spreadsheet file is empty.");
+      return;
+    }
+    if (candidate.size > 5 * 1024 * 1024) {
+      setImportFile(null);
+      setImportFileError("Spreadsheet file exceeds the 5 MB size limit.");
+      return;
+    }
+    setImportFile(candidate);
+  }
+
   async function handleBulkImport(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSectionId || !importFile) return;
     setImportBusy(true);
+    setImportFileError(null);
     try {
       const form = new FormData();
       form.append("sectionId", selectedSectionId);
@@ -1318,6 +1344,7 @@ export function TeacherWorkspace({
       });
       const data = res.data;
       if (!res.ok) {
+        setImportFileError(data.error || "Bulk upload failed.");
         showToast("err", data.error || "Bulk upload failed.");
         return;
       }
@@ -1342,7 +1369,8 @@ export function TeacherWorkspace({
       }
       showToast(
         "ok",
-        `Uploaded ${data.createdCount} new + ${data.enrolledExistingCount} existing students.`
+          `Imported ${data.createdCount} new + ${data.enrolledExistingCount} existing students${data.updatedCount ? ` (${data.updatedCount} updated)` : ""
+          }.`
       );
       await loadWorkspace(selectedSectionId);
     } finally {
@@ -1602,11 +1630,10 @@ export function TeacherWorkspace({
 
       {banner && (
         <div
-          className={`flex items-center justify-between border-l-4 px-4 py-3 text-sm font-semibold ${
-            banner.type === "ok"
+          className={`flex items-center justify-between border-l-4 px-4 py-3 text-sm font-semibold ${banner.type === "ok"
               ? "border-[#0E8F47] bg-[#DCFCE7] text-[#14532D]"
               : "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
-          }`}
+            }`}
         >
           <span>{banner.text}</span>
           <button
@@ -1738,11 +1765,10 @@ export function TeacherWorkspace({
                       setQueueFilter(statusKey);
                       setQueueSort(defaultSort);
                     }}
-                    className={`px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                      queueFilter === statusKey
+                    className={`px-3 py-1.5 text-xs font-bold transition cursor-pointer ${queueFilter === statusKey
                         ? "bg-[#16192C] text-[#FAF6EC]"
                         : "text-[#4A4540] hover:bg-[#FAF6EC]"
-                    }`}
+                      }`}
                   >
                     {label}
                   </button>
@@ -1805,11 +1831,11 @@ export function TeacherWorkspace({
                       <div className="flex flex-wrap items-center gap-2">
                         {(queueSort === "REQUESTED_ASC" ||
                           queueSort === "STAMPED_ASC") && (
-                          <span className="border border-[#D4AB50] bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#78350F]">
-                            #{idx + 1}{" "}
-                            {queueSort === "STAMPED_ASC" ? "CHECKED" : "REQUESTED"}
-                          </span>
-                        )}
+                            <span className="border border-[#D4AB50] bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#78350F]">
+                              #{idx + 1}{" "}
+                              {queueSort === "STAMPED_ASC" ? "CHECKED" : "REQUESTED"}
+                            </span>
+                          )}
                         <span className="border border-[#16192C] bg-[#16192C] px-2 py-0.5 font-mono text-xs font-bold text-[#FAF6EC]">
                           Task #{sub.quest.taskNumber}
                         </span>
@@ -1977,11 +2003,10 @@ export function TeacherWorkspace({
 
           {activeStampCardStudent ? (
             <RizalQuestCardBoard
-              studentName={`${activeStampCardStudent.lastName}, ${activeStampCardStudent.firstName}${
-                activeStampCardStudent.middleName
+              studentName={`${activeStampCardStudent.lastName}, ${activeStampCardStudent.firstName}${activeStampCardStudent.middleName
                   ? ` ${activeStampCardStudent.middleName}`
                   : ""
-              }`}
+                }`}
               studentNumber={activeStampCardStudent.studentId}
               courseCode={activeStampCardStudent.courseCode}
               sectionCode={workspace.section.code}
@@ -2155,10 +2180,10 @@ export function TeacherWorkspace({
                           status === "STAMPED"
                             ? "bg-[#DCFCE7] text-[#09592C] hover:bg-[#BBF7D0]"
                             : status === "PENDING_REVIEW"
-                            ? "bg-[#FEF3C7] text-[#78350F] hover:bg-[#FDE68A]"
-                            : status === "NEEDS_REVISION"
-                            ? "bg-[#FEE2E2] text-[#7F1D1D] hover:bg-[#FECACA]"
-                            : "bg-[#F9FAFB] text-[#6B7280] hover:bg-[#EFE6D2]";
+                              ? "bg-[#FEF3C7] text-[#78350F] hover:bg-[#FDE68A]"
+                              : status === "NEEDS_REVISION"
+                                ? "bg-[#FEE2E2] text-[#7F1D1D] hover:bg-[#FECACA]"
+                                : "bg-[#F9FAFB] text-[#6B7280] hover:bg-[#EFE6D2]";
 
                         return (
                           <td
@@ -2344,13 +2369,12 @@ export function TeacherWorkspace({
                     <td className="px-4 py-3 font-mono font-bold">
                       {row.rank <= 3 ? (
                         <span
-                          className={`inline-flex h-6 w-6 items-center justify-center text-white ${
-                            row.rank === 1
+                          className={`inline-flex h-6 w-6 items-center justify-center text-white ${row.rank === 1
                               ? "bg-[#D4AB50] text-[#16192C]"
                               : row.rank === 2
-                              ? "bg-[#6B7280]"
-                              : "bg-[#8A6923]"
-                          }`}
+                                ? "bg-[#6B7280]"
+                                : "bg-[#8A6923]"
+                            }`}
                         >
                           {row.rank}
                         </span>
@@ -2402,11 +2426,10 @@ export function TeacherWorkspace({
             return (
               <div
                 role="alert"
-                className={`flex items-start gap-2.5 border-l-4 px-4 py-3 text-xs ${
-                  failed
+                className={`flex items-start gap-2.5 border-l-4 px-4 py-3 text-xs ${failed
                     ? "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
                     : "border-[#D97706] bg-[#FEF3C7] text-[#78350F]"
-                }`}
+                  }`}
               >
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <div>
@@ -2453,7 +2476,7 @@ export function TeacherWorkspace({
                         Math.round(
                           ((workspace.digestQueue?.pendingCount ?? 0) /
                             Math.max(1, workspace.section.digestThreshold)) *
-                            100
+                          100
                         )
                       )}%`,
                     }}
@@ -2575,13 +2598,12 @@ export function TeacherWorkspace({
                         </td>
                         <td className="px-3 py-2">
                           <span
-                            className={`border px-2 py-0.5 text-[10px] font-bold ${
-                              log.deliveryStatus === "SENT"
+                            className={`border px-2 py-0.5 text-[10px] font-bold ${log.deliveryStatus === "SENT"
                                 ? "border-[#C6B393] bg-[#EFE6D2]"
                                 : log.deliveryStatus === "FAILED"
-                                ? "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
-                                : "border-[#D97706] bg-[#FEF3C7] text-[#78350F]"
-                            }`}
+                                  ? "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
+                                  : "border-[#D97706] bg-[#FEF3C7] text-[#78350F]"
+                              }`}
                           >
                             {formatDeliveryLabel(log.deliveryStatus)}
                           </span>
@@ -2658,12 +2680,14 @@ export function TeacherWorkspace({
                 type="button"
                 onClick={() => {
                   setImportReport(null);
+                  setImportFile(null);
+                  setImportFileError(null);
                   setShowUploadStudentsModal(true);
                 }}
                 className="btn-heritage-paper px-3 py-1.5 text-xs"
               >
-                <Upload className="h-3.5 w-3.5" />
-                Upload CSV / Excel
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                Import XLSX
               </button>
               <button
                 type="button"
@@ -2700,6 +2724,7 @@ export function TeacherWorkspace({
                   <th className="px-3 py-2.5">Student ID</th>
                   <th className="px-3 py-2.5">Last Name</th>
                   <th className="px-3 py-2.5">First Name</th>
+                  <th className="px-3 py-2.5">Middle Name</th>
                   <th className="px-3 py-2.5">Course</th>
                   <th className="px-3 py-2.5">APC Email</th>
                   <th className="px-3 py-2.5">Finals Track / Module</th>
@@ -2732,6 +2757,9 @@ export function TeacherWorkspace({
                     </td>
                     <td className="px-3 py-2 font-semibold text-[#16192C]">
                       {st.firstName}
+                    </td>
+                    <td className="px-3 py-2 text-[#5E5246]">
+                      {st.middleName || "-"}
                     </td>
                     <td className="px-3 py-2">{st.courseCode || "-"}</td>
                     <td className="px-3 py-2 font-mono text-[11px]">{st.email}</td>
@@ -2894,642 +2922,899 @@ export function TeacherWorkspace({
         open={showUploadStudentsModal}
         onClose={() => setShowUploadStudentsModal(false)}
         subtitle={workspace?.section.code}
-        title="Upload Class List (CSV / Excel)"
+        title="Import Class Roster (.xlsx / .csv)"
       >
         <form onSubmit={handleBulkImport} className="space-y-3.5">
-          <div className="flex justify-end">
-            <a
-              href={`${apiBase}/students/template`}
-              className="text-xs font-bold text-[#0E8F47] hover:underline"
-            >
-              Download Template CSV
-            </a>
-          </div>
-
-          <input
-            type="file"
-            accept=".csv,.xlsx"
-            required
-            onChange={(e) => setImportFile(e.target.files?.[0] || null)}
-            className="block w-full border border-dashed border-[#B59A6C] bg-[#EFE6D2] p-2.5 text-xs"
-          />
-
-          <p className="text-[11px] text-[#5E5246]">
-            Each new student gets their own random temporary password. You&apos;ll see them
-            once after the upload, with a CSV download. A password column in the file is ignored.
-          </p>
-
-          <button
-            type="submit"
-            disabled={importBusy || !importFile}
-            className="btn-heritage-ink w-full py-2.5 text-xs disabled:opacity-50"
-          >
-            {importBusy ? "Uploading Class List..." : "Upload Students to Section"}
-          </button>
-
-          {importReport && (
-            <div className="border border-[#C6B393] bg-white p-3 text-xs">
-              <div className="font-bold text-[#16192C]">
-                Upload Summary: {importReport.createdCount} created,{" "}
-                {importReport.enrolledExistingCount} existing enrolled,{" "}
-                {importReport.skippedCount} skipped.
+            <div className="flex flex-wrap items-center justify-between gap-2 border border-[#C6B393] bg-[#FAF6EC] px-3 py-2 text-xs">
+              <span className="text-[#5E5246]">
+                Columns: <strong>Last Name, First Name, Middle Name, Student ID, Course Code, Email</strong>
+              </span>
+              <div className="flex items-center gap-3">
+                <a
+                  href={`${apiBase}/students/template?format=xlsx`}
+                  className="inline-flex items-center gap-1 font-bold text-[#0E8F47] hover:underline"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download .xlsx Template
+                </a>
+                <a
+                  href={`${apiBase}/students/template?format=csv`}
+                  className="text-[11px] font-semibold text-[#5E5246] hover:underline"
+                >
+                  (.csv)
+                </a>
               </div>
-              {importReport.errors.length > 0 && (
-                <ul className="mt-1.5 max-h-24 list-disc overflow-y-auto pl-4 text-[#A92B2C]">
-                  {importReport.errors.map((er, i) => (
-                    <li key={i}>
-                      Row {er.rowNumber}: {er.message}
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
+
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setImportDragActive(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setImportDragActive(false);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setImportDragActive(false);
+                const dropped = e.dataTransfer.files?.[0] || null;
+                selectImportFile(dropped);
+              }}
+              className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 border-2 border-dashed p-5 text-center text-xs transition ${importDragActive
+                  ? "border-[#0E8F47] bg-[#DCFCE7]/50"
+                  : "border-[#B59A6C] bg-[#EFE6D2] hover:border-[#8A6923]"
+                }`}
+            >
+              <Upload className="h-5 w-5 text-[#8A6923]" />
+              <span className="font-bold text-[#16192C]">
+                {importFile
+                  ? `${importFile.name} (${Math.max(1, Math.round(importFile.size / 1024))} KB)`
+                  : "Drop your .xlsx Excel workbook here, or click to browse"}
+              </span>
+              <span className="text-[11px] text-[#5E5246]">
+                Supports Excel (.xlsx) and .csv up to 5 MB
+              </span>
+              <input
+                type="file"
+                accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                onChange={(e) => selectImportFile(e.target.files?.[0] || null)}
+                className="sr-only"
+              />
+            </label>
+
+            {importFileError && (
+              <div
+                role="alert"
+                className="border-l-4 border-[#A92B2C] bg-[#FEE2E2] px-3 py-2 text-xs text-[#7F1D1D]"
+              >
+                {importFileError}
+              </div>
+            )}
+
+            <p className="text-[11px] text-[#5E5246]">
+              Each new student gets their own random temporary password with{" "}
+              <span className="font-mono">mustChangePassword = true</span>. You&apos;ll see them
+              once after the import, with a CSV download.
+            </p>
+
+            <button
+              type="submit"
+              disabled={importBusy || !importFile}
+              className="btn-heritage-ink w-full py-2.5 text-xs disabled:opacity-50"
+            >
+              {importBusy ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  Importing Spreadsheet...
+                </span>
+              ) : (
+                "Import Students to Section"
+              )}
+            </button>
+
+            {importReport && (
+                <div className="border border-[#C6B393] bg-white p-3 text-xs space-y-2">
+                  <div className="font-bold text-[#16192C]">
+                    Import Summary ({importReport.totalParsed} row
+                    {importReport.totalParsed === 1 ? "" : "s"} processed)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="border border-[#C6B393] bg-[#DCFCE7] px-2.5 py-1.5">
+                      <div className="font-mono text-sm font-bold text-[#09592C]">
+                        {importReport.createdCount}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase text-[#09592C]">
+                        Created
+                      </div>
+                    </div>
+                    <div className="border border-[#C6B393] bg-[#FAF6EC] px-2.5 py-1.5">
+                      <div className="font-mono text-sm font-bold text-[#16192C]">
+                        {importReport.enrolledExistingCount}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase text-[#5E5246]">
+                        Enrolled Existing
+                      </div>
+                    </div>
+                    <div className="border border-[#C6B393] bg-[#FEF3C7] px-2.5 py-1.5">
+                      <div className="font-mono text-sm font-bold text-[#78350F]">
+                        {importReport.updatedCount ?? 0}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase text-[#78350F]">
+                        Updated
+                      </div>
+                    </div>
+                    <div className="border border-[#C6B393] bg-[#FEE2E2] px-2.5 py-1.5">
+                      <div className="font-mono text-sm font-bold text-[#7F1D1D]">
+                        {importReport.skippedCount}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase text-[#7F1D1D]">
+                        Skipped / Errors
+                      </div>
+                    </div>
+                  </div>
+                  {importReport.errors.length > 0 && (
+                <div>
+                  <div className="font-bold text-[#A92B2C]">
+                    Row Validation Errors ({importReport.errors.length}):
+                  </div>
+                  <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-4 text-[#A92B2C] space-y-0.5">
+                    {importReport.errors.map((er, i) => (
+                      <li key={i}>
+                        <strong>Row {er.rowNumber}:</strong> {er.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                  )}
+                </div>
           )}
-        </form>
+              </form>
       </ModalDrawer>
 
-      {/* CELL QUICK STAMP / REVIEW DRAWER */}
-      <ModalDrawer
-        open={Boolean(cellDrawer)}
-        onClose={() => setCellDrawer(null)}
-        subtitle={
-          cellDrawer
-            ? `${cellDrawer.student.lastName}, ${cellDrawer.student.firstName} (${
-                cellDrawer.student.studentId || cellDrawer.student.email
-              })`
-            : ""
-        }
-        title={
-          cellDrawer
-            ? `Task #${cellDrawer.quest.taskNumber}: ${cellDrawer.quest.title}`
-            : ""
-        }
-      >
-        {cellDrawer && (
-          <div className="space-y-4">
-            {(() => {
-              const hasStudentSubmission = Boolean(
-                cellDrawer.submission &&
-                  cellDrawer.submission.status !== "NOT_STARTED" &&
-                  cellDrawer.submission.submissionUrl?.trim()
-              );
-              const submittedLink = cellDrawer.submission?.submissionUrl?.trim() || "";
+          {/* CELL QUICK STAMP / REVIEW DRAWER */}
+          <ModalDrawer
+            open={Boolean(cellDrawer)}
+            onClose={() => setCellDrawer(null)}
+            subtitle={
+              cellDrawer
+                ? `${cellDrawer.student.lastName}, ${cellDrawer.student.firstName} (${cellDrawer.student.studentId || cellDrawer.student.email
+                })`
+                : ""
+            }
+            title={
+              cellDrawer
+                ? `Task #${cellDrawer.quest.taskNumber}: ${cellDrawer.quest.title}`
+                : ""
+            }
+          >
+            {cellDrawer && (
+              <div className="space-y-4">
+                {(() => {
+                  const hasStudentSubmission = Boolean(
+                    cellDrawer.submission &&
+                    cellDrawer.submission.status !== "NOT_STARTED" &&
+                    cellDrawer.submission.submissionUrl?.trim()
+                  );
+                  const submittedLink = cellDrawer.submission?.submissionUrl?.trim() || "";
 
-              return (
-                <>
-                  <div className="folio-tonal flex items-center justify-between px-3 py-2">
-                    <span className="text-xs font-bold text-[#5E5246]">
-                      Current Status
-                    </span>
-                    <StatusBadge
-                      status={cellDrawer.submission?.status || "NOT_STARTED"}
+                  return (
+                    <>
+                      <div className="folio-tonal flex items-center justify-between px-3 py-2">
+                        <span className="text-xs font-bold text-[#5E5246]">
+                          Current Status
+                        </span>
+                        <StatusBadge
+                          status={cellDrawer.submission?.status || "NOT_STARTED"}
+                        />
+                      </div>
+
+                      <div className="relative overflow-hidden border border-[#C6B393] bg-white p-3 text-xs leading-relaxed text-[#4A4540]">
+                        <NoliFiliBooksWatermark className="absolute right-2 top-2 h-10 w-12 opacity-30" />
+                        <div className="mb-1 font-bold text-[#16192C]">Quest Prompt</div>
+                        <div className="relative z-10">{cellDrawer.quest.description}</div>
+                      </div>
+
+                      {!hasStudentSubmission ? (
+                        <div className="border-l-4 border-[#D4AB50] bg-[#FEF3C7] p-3.5 text-xs text-[#78350F]">
+                          <div className="font-bold">Not Submitted Yet</div>
+                          <p className="mt-1">
+                            {cellDrawer.student.lastName}, {cellDrawer.student.firstName} has
+                            not submitted an OpenLearning link for this task yet. You can
+                            stamp this task once the student submits their link.
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="grid gap-2 border border-[#C6B393] bg-white px-3 py-2 text-[11px] sm:grid-cols-2">
+                            <div>
+                              <span className="text-[#5E5246]">Requested First:</span>{" "}
+                              <strong className="text-[#16192C]">
+                                {formatDateTime(
+                                  cellDrawer.submission?.firstSubmittedAt ??
+                                  cellDrawer.submission?.submittedAt ??
+                                  null
+                                )}
+                              </strong>
+                            </div>
+                            <div>
+                              <span className="text-[#5E5246]">Checked &amp; Stamped:</span>{" "}
+                              <strong className="text-[#0E8F47]">
+                                {formatDateTime(cellDrawer.submission?.stampedAt ?? null)}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                              Student OpenLearning Link
+                            </label>
+                            <div className="space-y-2">
+                              <div className="truncate border border-[#C6B393] bg-[#EFE6D2] px-3 py-2 font-mono text-xs text-[#16192C]">
+                                {submittedLink}
+                              </div>
+                              <a
+                                href={submittedLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-heritage-brass w-full py-2 text-xs"
+                              >
+                                Open Student Output on OpenLearning
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                              Note to Student (Optional)
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={cellFeedback}
+                              onChange={(e) => setCellFeedback(e.target.value)}
+                              placeholder="Optional note or revision instructions..."
+                              className="folio-input w-full px-3 py-2 text-xs"
+                            />
+                          </div>
+
+                          {cellDrawer.submission?.status === "STAMPED" ? (
+                            <div className="space-y-3 pt-1">
+                              <div className="flex items-center justify-center gap-2 border-2 border-[#0E8F47] bg-[#DCFCE7] px-3 py-2.5 text-xs font-bold text-[#09592C]">
+                                <CheckCircle2 className="h-4 w-4 text-[#0E8F47]" />
+                                Already Verified &amp; Stamped
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  disabled={cellBusy}
+                                  onClick={() => requestCellAction("NEEDS_REVISION")}
+                                  className="btn-heritage-danger py-2 text-xs"
+                                >
+                                  Return to Revise
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={cellBusy}
+                                  onClick={() => requestCellAction("RESET")}
+                                  className="btn-heritage-paper py-2 text-xs"
+                                >
+                                  Clear Stamp
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled={cellBusy}
+                                onClick={() => requestCellAction("STAMP")}
+                                className="btn-heritage-primary w-full py-3 text-sm"
+                              >
+                                <Feather className="h-4 w-4" />
+                                Approve &amp; Stamp Quest!
+                              </button>
+                              <button
+                                type="button"
+                                disabled={cellBusy}
+                                onClick={() => requestCellAction("NEEDS_REVISION")}
+                                className="btn-heritage-danger w-full py-2 text-xs"
+                              >
+                                Return to Revise
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+          </ModalDrawer>
+
+          {/* QUEST BUILDER DRAWER */}
+          <ModalDrawer
+            open={questDrawerOpen}
+            onClose={() => setQuestDrawerOpen(false)}
+            subtitle={workspace?.section.code}
+            title={editingQuestId ? "Edit Quest Task" : "Add New Quest Task"}
+          >
+            <form onSubmit={handleSaveQuest} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Quest Title
+                </label>
+                <input
+                  required
+                  value={qTitle}
+                  onChange={(e) => setQTitle(e.target.value)}
+                  placeholder="e.g. Revisiting the Law (R.A. 1425)"
+                  className="folio-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Category
+                </label>
+                <select
+                  value={qCategory}
+                  onChange={(e) => setQCategory(e.target.value as QuestCategoryValue)}
+                  className="folio-input w-full px-3 py-2 text-sm"
+                >
+                  {Object.entries(QUEST_CATEGORY_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Instructions / Prompt
+                </label>
+                <textarea
+                  required
+                  rows={4}
+                  value={qDesc}
+                  onChange={(e) => setQDesc(e.target.value)}
+                  className="folio-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  OpenLearning Reference URL (Optional)
+                </label>
+                <input
+                  type="url"
+                  value={qUrl}
+                  onChange={(e) => setQUrl(e.target.value)}
+                  placeholder="https://www.openlearning.com/apc/courses/rizlife/..."
+                  className="folio-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Start Date/Time
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={qStart}
+                    onChange={(e) => setQStart(e.target.value)}
+                    className="folio-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Deadline Date/Time
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={qDeadline}
+                    onChange={(e) => setQDeadline(e.target.value)}
+                    className="folio-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={qBusy}
+                className="btn-heritage-primary w-full py-2.5 text-sm"
+              >
+                {qBusy ? "Saving..." : editingQuestId ? "Save Changes" : "Create Quest"}
+              </button>
+
+              {editingQuestId && workspace && (
+                <div className="space-y-2.5 border-t border-[#C6B393] pt-4">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleReorderQuest(editingQuestId, "UP")}
+                      className="btn-heritage-paper py-2 text-xs"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                      Move Up
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleReorderQuest(editingQuestId, "DOWN")}
+                      className="btn-heritage-paper py-2 text-xs"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                      Move Down
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = workspace.quests.find((q) => q.id === editingQuestId);
+                      if (target) {
+                        setQuestDrawerOpen(false);
+                        handleDeleteQuest(target);
+                      }
+                    }}
+                    className="btn-heritage-danger w-full py-2 text-xs"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Task
+                  </button>
+                </div>
+              )}
+            </form>
+          </ModalDrawer>
+
+          {/* NEW SECTION DRAWER */}
+          <ModalDrawer
+            open={showNewSection}
+            onClose={() => setShowNewSection(false)}
+            title="Create New Section"
+          >
+            <form onSubmit={handleCreateSection} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Section Code (e.g. IT243)
+                </label>
+                <input
+                  required
+                  value={newSecCode}
+                  onChange={(e) => setNewSecCode(e.target.value)}
+                  className="folio-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Section Name
+                </label>
+                <input
+                  required
+                  value={newSecName}
+                  onChange={(e) => setNewSecName(e.target.value)}
+                  placeholder="Life and Works of Rizal (BSCS)"
+                  className="folio-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Term
+                </label>
+                <input
+                  required
+                  value={newSecTerm}
+                  onChange={(e) => setNewSecTerm(e.target.value)}
+                  className="folio-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+              {isAdminOverride && (
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Assign Teacher (Optional)
+                  </label>
+                  <select
+                    value={newSecTeacherId}
+                    onChange={(e) => setNewSecTeacherId(e.target.value)}
+                    className="folio-input w-full px-3 py-2 text-sm"
+                  >
+                    <option value="">- Unassigned (Assign Later) -</option>
+                    {teachersForAssign.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.lastName}, {t.firstName} ({t.email})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button type="submit" className="btn-heritage-primary w-full py-2.5 text-sm">
+                Create Section
+              </button>
+            </form>
+          </ModalDrawer>
+
+          {/* HTML DIGEST PREVIEW DRAWER */}
+          <ModalDrawer
+            open={Boolean(previewHtml)}
+            onClose={() => setPreviewHtml(null)}
+            subtitle="Outlook Email Digest Preview"
+            title={previewHtml?.subject || "Email Digest"}
+          >
+            {previewHtml && (
+              <div className="space-y-3">
+                <iframe
+                  title="Digest Email Preview"
+                  sandbox=""
+                  srcDoc={previewHtml.html}
+                  className="h-[520px] w-full border border-[#C6B393] bg-white"
+                />
+              </div>
+            )}
+          </ModalDrawer>
+
+          {/* EDIT OR DELETE SECTION MODAL */}
+          <ModalDrawer
+            open={showEditSection}
+            onClose={() => setShowEditSection(false)}
+            subtitle={workspace?.section.code}
+            title="Edit or Delete Section"
+          >
+            <form onSubmit={requestSaveSectionEdit} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Section Code
+                </label>
+                <input
+                  required
+                  value={editSecCode}
+                  onChange={(e) => setEditSecCode(e.target.value)}
+                  className="folio-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Section Name
+                </label>
+                <input
+                  required
+                  value={editSecName}
+                  onChange={(e) => setEditSecName(e.target.value)}
+                  className="folio-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                  Term
+                </label>
+                <input
+                  required
+                  value={editSecTerm}
+                  onChange={(e) => setEditSecTerm(e.target.value)}
+                  className="folio-input w-full px-3 py-2 text-sm"
+                />
+              </div>
+              {isAdminOverride && (
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Assigned Teacher
+                  </label>
+                  <select
+                    value={editSecTeacherId}
+                    onChange={(e) => setEditSecTeacherId(e.target.value)}
+                    className="folio-input w-full px-3 py-2 text-sm"
+                  >
+                    <option value="">- Unassigned -</option>
+                    {teachersForAssign.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.lastName}, {t.firstName} ({t.email})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button type="submit" className="btn-heritage-primary w-full py-2.5 text-sm">
+                Save Section Changes
+              </button>
+
+              <div className="border-t border-[#C6B393] pt-4">
+                <button
+                  type="button"
+                  onClick={requestDeleteActiveSection}
+                  className="btn-heritage-danger w-full py-2.5 text-xs"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete This Section Permanently
+                </button>
+              </div>
+            </form>
+          </ModalDrawer>
+
+          {/* EDIT STUDENT DETAILS MODAL */}
+          <ModalDrawer
+            open={Boolean(editStudentTarget)}
+            onClose={() => setEditStudentTarget(null)}
+            subtitle={editStudentTarget?.email}
+            title="Edit Student Details"
+          >
+            {editStudentTarget && (
+              <form onSubmit={requestSaveStudentEdit} className="space-y-3.5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                      Student ID
+                    </label>
+                    <input
+                      required
+                      value={editStuId}
+                      onChange={(e) => setEditStuId(e.target.value)}
+                      className="folio-input w-full px-3 py-2 font-mono text-xs"
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                      Course Code
+                    </label>
+                    <input
+                      value={editStuCourse}
+                      onChange={(e) => setEditStuCourse(e.target.value)}
+                      className="folio-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                      Last Name
+                    </label>
+                    <input
+                      required
+                      value={editStuLast}
+                      onChange={(e) => setEditStuLast(e.target.value)}
+                      className="folio-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                      First Name
+                    </label>
+                    <input
+                      required
+                      value={editStuFirst}
+                      onChange={(e) => setEditStuFirst(e.target.value)}
+                      className="folio-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                      Middle Name
+                    </label>
+                    <input
+                      value={editStuMiddle}
+                      onChange={(e) => setEditStuMiddle(e.target.value)}
+                      className="folio-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    APC Email Address
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    value={editStuEmail}
+                    onChange={(e) => setEditStuEmail(e.target.value)}
+                    className="folio-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
 
-                  <div className="relative overflow-hidden border border-[#C6B393] bg-white p-3 text-xs leading-relaxed text-[#4A4540]">
-                    <NoliFiliBooksWatermark className="absolute right-2 top-2 h-10 w-12 opacity-30" />
-                    <div className="mb-1 font-bold text-[#16192C]">Quest Prompt</div>
-                    <div className="relative z-10">{cellDrawer.quest.description}</div>
+                {/* FINALS TRACK CONFIGURATION */}
+                <div className="rounded border border-[#D4AB50] bg-[#FFFBEB] p-3 space-y-2.5">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-[#92400E]">
+                    Finals Capstone Track Assignment
+                  </label>
+                  <div>
+                    <select
+                      value={editStuFinalsTrack}
+                      onChange={(e) => {
+                        const val = e.target.value as FinalsTrackValue;
+                        setEditStuFinalsTrack(val);
+                        if (val === "OPENLEARNING_MODULE" && !editStuModuleTitle) {
+                          const first = PRESET_OPENLEARNING_MODULES[0];
+                          if (first) {
+                            setEditStuPresetModule(first.id);
+                            setEditStuModuleTitle(first.title);
+                            setEditStuModuleUrl(first.url);
+                          }
+                        }
+                      }}
+                      className="folio-input w-full px-3 py-2 text-xs font-semibold"
+                    >
+                      <option value="UNDECIDED">⏳ Undecided / Pending Selection</option>
+                      <option value="SYSTEM">💻 Creating a System (Software/App Track)</option>
+                      <option value="OPENLEARNING_MODULE">📖 OpenLearning Module Track</option>
+                    </select>
                   </div>
 
-                  {!hasStudentSubmission ? (
-                    <div className="border-l-4 border-[#D4AB50] bg-[#FEF3C7] p-3.5 text-xs text-[#78350F]">
-                      <div className="font-bold">Not Submitted Yet</div>
-                      <p className="mt-1">
-                        {cellDrawer.student.lastName}, {cellDrawer.student.firstName} has
-                        not submitted an OpenLearning link for this task yet. You can
-                        stamp this task once the student submits their link.
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="grid gap-2 border border-[#C6B393] bg-white px-3 py-2 text-[11px] sm:grid-cols-2">
-                        <div>
-                          <span className="text-[#5E5246]">Requested First:</span>{" "}
-                          <strong className="text-[#16192C]">
-                            {formatDateTime(
-                              cellDrawer.submission?.firstSubmittedAt ??
-                                cellDrawer.submission?.submittedAt ??
-                                null
-                            )}
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-[#5E5246]">Checked &amp; Stamped:</span>{" "}
-                          <strong className="text-[#0E8F47]">
-                            {formatDateTime(cellDrawer.submission?.stampedAt ?? null)}
-                          </strong>
-                        </div>
+                  {editStuFinalsTrack === "OPENLEARNING_MODULE" && (
+                    <div className="space-y-2 border-t border-[#FDE68A] pt-2">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                          Select Preset Module
+                        </label>
+                        <select
+                          value={editStuPresetModule}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setEditStuPresetModule(val);
+                            const match = PRESET_OPENLEARNING_MODULES.find((m) => m.id === val);
+                            if (match) {
+                              setEditStuModuleTitle(match.title);
+                              setEditStuModuleUrl(match.url);
+                            }
+                          }}
+                          className="folio-input w-full px-2.5 py-1.5 text-xs"
+                        >
+                          {PRESET_OPENLEARNING_MODULES.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.title}
+                            </option>
+                          ))}
+                          <option value="custom">-- Custom / Other Module --</option>
+                        </select>
                       </div>
 
                       <div>
-                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                          Student OpenLearning Link
+                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                          Module Title / Name
                         </label>
-                        <div className="space-y-2">
-                          <div className="truncate border border-[#C6B393] bg-[#EFE6D2] px-3 py-2 font-mono text-xs text-[#16192C]">
-                            {submittedLink}
-                          </div>
-                          <a
-                            href={submittedLink}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn-heritage-brass w-full py-2 text-xs"
-                          >
-                            Open Student Output on OpenLearning
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                          Note to Student (Optional)
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={cellFeedback}
-                          onChange={(e) => setCellFeedback(e.target.value)}
-                          placeholder="Optional note or revision instructions..."
+                        <input
+                          required={editStuFinalsTrack === "OPENLEARNING_MODULE"}
+                          placeholder="e.g. JOSE Gamified App & Mastery Quizzes"
+                          value={editStuModuleTitle}
+                          onChange={(e) => setEditStuModuleTitle(e.target.value)}
                           className="folio-input w-full px-3 py-2 text-xs"
                         />
                       </div>
 
-                      {cellDrawer.submission?.status === "STAMPED" ? (
-                        <div className="space-y-3 pt-1">
-                          <div className="flex items-center justify-center gap-2 border-2 border-[#0E8F47] bg-[#DCFCE7] px-3 py-2.5 text-xs font-bold text-[#09592C]">
-                            <CheckCircle2 className="h-4 w-4 text-[#0E8F47]" />
-                            Already Verified &amp; Stamped
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              disabled={cellBusy}
-                              onClick={() => requestCellAction("NEEDS_REVISION")}
-                              className="btn-heritage-danger py-2 text-xs"
-                            >
-                              Return to Revise
-                            </button>
-                            <button
-                              type="button"
-                              disabled={cellBusy}
-                              onClick={() => requestCellAction("RESET")}
-                              className="btn-heritage-paper py-2 text-xs"
-                            >
-                              Clear Stamp
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-2 pt-1">
-                          <button
-                            type="button"
-                            disabled={cellBusy}
-                            onClick={() => requestCellAction("STAMP")}
-                            className="btn-heritage-primary w-full py-3 text-sm"
-                          >
-                            <Feather className="h-4 w-4" />
-                            Approve &amp; Stamp Quest!
-                          </button>
-                          <button
-                            type="button"
-                            disabled={cellBusy}
-                            onClick={() => requestCellAction("NEEDS_REVISION")}
-                            className="btn-heritage-danger w-full py-2 text-xs"
-                          >
-                            Return to Revise
-                          </button>
-                        </div>
-                      )}
-                    </>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
+                          Direct OpenLearning URL (Optional)
+                        </label>
+                        <input
+                          placeholder="https://www.openlearning.com/apc/courses/rizlife/..."
+                          value={editStuModuleUrl}
+                          onChange={(e) => setEditStuModuleUrl(e.target.value)}
+                          className="folio-input w-full px-3 py-2 font-mono text-[11px]"
+                        />
+                      </div>
+                    </div>
                   )}
-                </>
-              );
-            })()}
-          </div>
-        )}
-      </ModalDrawer>
+                </div>
 
-      {/* QUEST BUILDER DRAWER */}
-      <ModalDrawer
-        open={questDrawerOpen}
-        onClose={() => setQuestDrawerOpen(false)}
-        subtitle={workspace?.section.code}
-        title={editingQuestId ? "Edit Quest Task" : "Add New Quest Task"}
-      >
-        <form onSubmit={handleSaveQuest} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Quest Title
-            </label>
-            <input
-              required
-              value={qTitle}
-              onChange={(e) => setQTitle(e.target.value)}
-              placeholder="e.g. Revisiting the Law (R.A. 1425)"
-              className="folio-input w-full px-3 py-2 text-sm"
-            />
-          </div>
+                <button type="submit" className="btn-heritage-primary w-full py-2.5 text-sm">
+                  Save Student Changes
+                </button>
 
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Category
-            </label>
-            <select
-              value={qCategory}
-              onChange={(e) => setQCategory(e.target.value as QuestCategoryValue)}
-              className="folio-input w-full px-3 py-2 text-sm"
-            >
-              {Object.entries(QUEST_CATEGORY_LABELS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </div>
+                <div className="space-y-2 border-t border-[#C6B393] pt-4">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Student Progress Reminder
+                  </label>
+                  <div className="flex items-center justify-between gap-2 rounded border border-[#C6B393] bg-[#FAF7F2] p-2.5">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-semibold text-[#16192C]">
+                        Email Reminder via Brevo
+                      </div>
+                      <div className="text-[11px] text-[#5E5246]">
+                        Sends overall completion % and Manila deadlines
+                      </div>
+                    </div>
+                    {renderNotifyStudentButton(editStudentTarget, "normal")}
+                  </div>
+                </div>
 
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Instructions / Prompt
-            </label>
-            <textarea
-              required
-              rows={4}
-              value={qDesc}
-              onChange={(e) => setQDesc(e.target.value)}
-              className="folio-input w-full px-3 py-2 text-xs"
-            />
-          </div>
+                <div className="space-y-2.5 border-t border-[#C6B393] pt-4">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    Forgotten Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleResetStudentPasswordFromEdit}
+                    className="btn-heritage-ink w-full px-3 py-2 text-xs"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    Issue New Temporary Password
+                  </button>
+                </div>
 
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              OpenLearning Reference URL (Optional)
-            </label>
-            <input
-              type="url"
-              value={qUrl}
-              onChange={(e) => setQUrl(e.target.value)}
-              placeholder="https://www.openlearning.com/apc/courses/rizlife/..."
-              className="folio-input w-full px-3 py-2 text-xs"
-            />
-          </div>
+                <div className="border-t border-[#C6B393] pt-4">
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveStudent(editStudentTarget)}
+                    className="btn-heritage-danger w-full py-2.5 text-xs"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove Student from Section
+                  </button>
+                </div>
+              </form>
+            )}
+          </ModalDrawer>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                Start Date/Time
-              </label>
-              <input
-                type="datetime-local"
-                value={qStart}
-                onChange={(e) => setQStart(e.target.value)}
-                className="folio-input w-full px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                Deadline Date/Time
-              </label>
-              <input
-                type="datetime-local"
-                value={qDeadline}
-                onChange={(e) => setQDeadline(e.target.value)}
-                className="folio-input w-full px-3 py-2 text-xs"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={qBusy}
-            className="btn-heritage-primary w-full py-2.5 text-sm"
+          {/* BATCH ASSIGN FINALS TRACK MODAL */}
+          <ModalDrawer
+            open={showBatchAssignModal}
+            onClose={() => setShowBatchAssignModal(false)}
+            title="Assign Finals Track / OpenLearning Module"
+            subtitle={`${selectedStudentIdsForTrack.length} student(s) selected in ${workspace?.section.code}`}
           >
-            {qBusy ? "Saving..." : editingQuestId ? "Save Changes" : "Create Quest"}
-          </button>
-
-          {editingQuestId && workspace && (
-            <div className="space-y-2.5 border-t border-[#C6B393] pt-4">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleReorderQuest(editingQuestId, "UP")}
-                  className="btn-heritage-paper py-2 text-xs"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                  Move Up
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleReorderQuest(editingQuestId, "DOWN")}
-                  className="btn-heritage-paper py-2 text-xs"
-                >
-                  <ArrowDown className="h-3.5 w-3.5" />
-                  Move Down
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = workspace.quests.find((q) => q.id === editingQuestId);
-                  if (target) {
-                    setQuestDrawerOpen(false);
-                    handleDeleteQuest(target);
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setBatchAssignBusy(true);
+                try {
+                  const ok = await handleSaveTrackAssignment(
+                    selectedStudentIdsForTrack,
+                    batchFinalsTrack,
+                    batchModuleTitle,
+                    batchModuleUrl
+                  );
+                  if (ok) {
+                    setShowBatchAssignModal(false);
+                    setSelectedStudentIdsForTrack([]);
                   }
-                }}
-                className="btn-heritage-danger w-full py-2 text-xs"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete Task
-              </button>
-            </div>
-          )}
-        </form>
-      </ModalDrawer>
-
-      {/* NEW SECTION DRAWER */}
-      <ModalDrawer
-        open={showNewSection}
-        onClose={() => setShowNewSection(false)}
-        title="Create New Section"
-      >
-        <form onSubmit={handleCreateSection} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Section Code (e.g. IT243)
-            </label>
-            <input
-              required
-              value={newSecCode}
-              onChange={(e) => setNewSecCode(e.target.value)}
-              className="folio-input w-full px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Section Name
-            </label>
-            <input
-              required
-              value={newSecName}
-              onChange={(e) => setNewSecName(e.target.value)}
-              placeholder="Life and Works of Rizal (BSCS)"
-              className="folio-input w-full px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Term
-            </label>
-            <input
-              required
-              value={newSecTerm}
-              onChange={(e) => setNewSecTerm(e.target.value)}
-              className="folio-input w-full px-3 py-2 text-sm"
-            />
-          </div>
-          {isAdminOverride && (
-            <div>
-              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                Assign Teacher (Optional)
-              </label>
-              <select
-                value={newSecTeacherId}
-                onChange={(e) => setNewSecTeacherId(e.target.value)}
-                className="folio-input w-full px-3 py-2 text-sm"
-              >
-                <option value="">- Unassigned (Assign Later) -</option>
-                {teachersForAssign.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.lastName}, {t.firstName} ({t.email})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <button type="submit" className="btn-heritage-primary w-full py-2.5 text-sm">
-            Create Section
-          </button>
-        </form>
-      </ModalDrawer>
-
-      {/* HTML DIGEST PREVIEW DRAWER */}
-      <ModalDrawer
-        open={Boolean(previewHtml)}
-        onClose={() => setPreviewHtml(null)}
-        subtitle="Outlook Email Digest Preview"
-        title={previewHtml?.subject || "Email Digest"}
-      >
-        {previewHtml && (
-          <div className="space-y-3">
-            <iframe
-              title="Digest Email Preview"
-              sandbox=""
-              srcDoc={previewHtml.html}
-              className="h-[520px] w-full border border-[#C6B393] bg-white"
-            />
-          </div>
-        )}
-      </ModalDrawer>
-
-      {/* EDIT OR DELETE SECTION MODAL */}
-      <ModalDrawer
-        open={showEditSection}
-        onClose={() => setShowEditSection(false)}
-        subtitle={workspace?.section.code}
-        title="Edit or Delete Section"
-      >
-        <form onSubmit={requestSaveSectionEdit} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Section Code
-            </label>
-            <input
-              required
-              value={editSecCode}
-              onChange={(e) => setEditSecCode(e.target.value)}
-              className="folio-input w-full px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Section Name
-            </label>
-            <input
-              required
-              value={editSecName}
-              onChange={(e) => setEditSecName(e.target.value)}
-              className="folio-input w-full px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Term
-            </label>
-            <input
-              required
-              value={editSecTerm}
-              onChange={(e) => setEditSecTerm(e.target.value)}
-              className="folio-input w-full px-3 py-2 text-sm"
-            />
-          </div>
-          {isAdminOverride && (
-            <div>
-              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                Assigned Teacher
-              </label>
-              <select
-                value={editSecTeacherId}
-                onChange={(e) => setEditSecTeacherId(e.target.value)}
-                className="folio-input w-full px-3 py-2 text-sm"
-              >
-                <option value="">- Unassigned -</option>
-                {teachersForAssign.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.lastName}, {t.firstName} ({t.email})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <button type="submit" className="btn-heritage-primary w-full py-2.5 text-sm">
-            Save Section Changes
-          </button>
-
-          <div className="border-t border-[#C6B393] pt-4">
-            <button
-              type="button"
-              onClick={requestDeleteActiveSection}
-              className="btn-heritage-danger w-full py-2.5 text-xs"
+                } finally {
+                  setBatchAssignBusy(false);
+                }
+              }}
+              className="space-y-4"
             >
-              <Trash2 className="h-4 w-4" />
-              Delete This Section Permanently
-            </button>
-          </div>
-        </form>
-      </ModalDrawer>
-
-      {/* EDIT STUDENT DETAILS MODAL */}
-      <ModalDrawer
-        open={Boolean(editStudentTarget)}
-        onClose={() => setEditStudentTarget(null)}
-        subtitle={editStudentTarget?.email}
-        title="Edit Student Details"
-      >
-        {editStudentTarget && (
-          <form onSubmit={requestSaveStudentEdit} className="space-y-3.5">
-            <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Student ID
+                  Finals Track Option
                 </label>
-                <input
-                  required
-                  value={editStuId}
-                  onChange={(e) => setEditStuId(e.target.value)}
-                  className="folio-input w-full px-3 py-2 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Course Code
-                </label>
-                <input
-                  value={editStuCourse}
-                  onChange={(e) => setEditStuCourse(e.target.value)}
-                  className="folio-input w-full px-3 py-2 text-xs"
-                />
-              </div>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Last Name
-                </label>
-                <input
-                  required
-                  value={editStuLast}
-                  onChange={(e) => setEditStuLast(e.target.value)}
-                  className="folio-input w-full px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  First Name
-                </label>
-                <input
-                  required
-                  value={editStuFirst}
-                  onChange={(e) => setEditStuFirst(e.target.value)}
-                  className="folio-input w-full px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  Middle Name
-                </label>
-                <input
-                  value={editStuMiddle}
-                  onChange={(e) => setEditStuMiddle(e.target.value)}
-                  className="folio-input w-full px-3 py-2 text-xs"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                APC Email Address
-              </label>
-              <input
-                required
-                type="email"
-                value={editStuEmail}
-                onChange={(e) => setEditStuEmail(e.target.value)}
-                className="folio-input w-full px-3 py-2 text-xs"
-              />
-            </div>
-
-            {/* FINALS TRACK CONFIGURATION */}
-            <div className="rounded border border-[#D4AB50] bg-[#FFFBEB] p-3 space-y-2.5">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#92400E]">
-                Finals Capstone Track Assignment
-              </label>
-              <div>
                 <select
-                  value={editStuFinalsTrack}
+                  value={batchFinalsTrack}
                   onChange={(e) => {
                     const val = e.target.value as FinalsTrackValue;
-                    setEditStuFinalsTrack(val);
-                    if (val === "OPENLEARNING_MODULE" && !editStuModuleTitle) {
+                    setBatchFinalsTrack(val);
+                    if (val === "OPENLEARNING_MODULE" && !batchModuleTitle) {
                       const first = PRESET_OPENLEARNING_MODULES[0];
                       if (first) {
-                        setEditStuPresetModule(first.id);
-                        setEditStuModuleTitle(first.title);
-                        setEditStuModuleUrl(first.url);
+                        setBatchPresetModule(first.id);
+                        setBatchModuleTitle(first.title);
+                        setBatchModuleUrl(first.url);
                       }
                     }
                   }}
-                  className="folio-input w-full px-3 py-2 text-xs font-semibold"
+                  className="folio-input w-full px-3 py-2 text-sm font-semibold"
                 >
-                  <option value="UNDECIDED">⏳ Undecided / Pending Selection</option>
-                  <option value="SYSTEM">💻 Creating a System (Software/App Track)</option>
                   <option value="OPENLEARNING_MODULE">📖 OpenLearning Module Track</option>
+                  <option value="SYSTEM">💻 Creating a System (Software/App Track)</option>
+                  <option value="UNDECIDED">⏳ Reset to Undecided / Pending Selection</option>
                 </select>
               </div>
 
-              {editStuFinalsTrack === "OPENLEARNING_MODULE" && (
-                <div className="space-y-2 border-t border-[#FDE68A] pt-2">
+              {batchFinalsTrack === "OPENLEARNING_MODULE" && (
+                <div className="rounded border border-[#D4AB50] bg-[#FFFBEB] p-3 space-y-3">
                   <div>
                     <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                      Select Preset Module
+                      Choose Preset Module
                     </label>
                     <select
-                      value={editStuPresetModule}
+                      value={batchPresetModule}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setEditStuPresetModule(val);
+                        setBatchPresetModule(val);
                         const match = PRESET_OPENLEARNING_MODULES.find((m) => m.id === val);
                         if (match) {
-                          setEditStuModuleTitle(match.title);
-                          setEditStuModuleUrl(match.url);
+                          setBatchModuleTitle(match.title);
+                          setBatchModuleUrl(match.url);
                         }
                       }}
                       className="folio-input w-full px-2.5 py-1.5 text-xs"
@@ -3548,10 +3833,10 @@ export function TeacherWorkspace({
                       Module Title / Name
                     </label>
                     <input
-                      required={editStuFinalsTrack === "OPENLEARNING_MODULE"}
+                      required
                       placeholder="e.g. JOSE Gamified App & Mastery Quizzes"
-                      value={editStuModuleTitle}
-                      onChange={(e) => setEditStuModuleTitle(e.target.value)}
+                      value={batchModuleTitle}
+                      onChange={(e) => setBatchModuleTitle(e.target.value)}
                       className="folio-input w-full px-3 py-2 text-xs"
                     />
                   </div>
@@ -3562,213 +3847,54 @@ export function TeacherWorkspace({
                     </label>
                     <input
                       placeholder="https://www.openlearning.com/apc/courses/rizlife/..."
-                      value={editStuModuleUrl}
-                      onChange={(e) => setEditStuModuleUrl(e.target.value)}
+                      value={batchModuleUrl}
+                      onChange={(e) => setBatchModuleUrl(e.target.value)}
                       className="folio-input w-full px-3 py-2 font-mono text-[11px]"
                     />
                   </div>
                 </div>
               )}
-            </div>
 
-            <button type="submit" className="btn-heritage-primary w-full py-2.5 text-sm">
-              Save Student Changes
-            </button>
-
-            <div className="space-y-2 border-t border-[#C6B393] pt-4">
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                Student Progress Reminder
-              </label>
-              <div className="flex items-center justify-between gap-2 rounded border border-[#C6B393] bg-[#FAF7F2] p-2.5">
-                <div className="space-y-0.5">
-                  <div className="text-xs font-semibold text-[#16192C]">
-                    Email Reminder via Brevo
-                  </div>
-                  <div className="text-[11px] text-[#5E5246]">
-                    Sends overall completion % and Manila deadlines
-                  </div>
-                </div>
-                {renderNotifyStudentButton(editStudentTarget, "normal")}
-              </div>
-            </div>
-
-            <div className="space-y-2.5 border-t border-[#C6B393] pt-4">
-              <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                Forgotten Password
-              </label>
-              <button
-                type="button"
-                onClick={handleResetStudentPasswordFromEdit}
-                className="btn-heritage-ink w-full px-3 py-2 text-xs"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                Issue New Temporary Password
-              </button>
-            </div>
-
-            <div className="border-t border-[#C6B393] pt-4">
-              <button
-                type="button"
-                onClick={() => handleRemoveStudent(editStudentTarget)}
-                className="btn-heritage-danger w-full py-2.5 text-xs"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Remove Student from Section
-              </button>
-            </div>
-          </form>
-        )}
-      </ModalDrawer>
-
-      {/* BATCH ASSIGN FINALS TRACK MODAL */}
-      <ModalDrawer
-        open={showBatchAssignModal}
-        onClose={() => setShowBatchAssignModal(false)}
-        title="Assign Finals Track / OpenLearning Module"
-        subtitle={`${selectedStudentIdsForTrack.length} student(s) selected in ${workspace?.section.code}`}
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setBatchAssignBusy(true);
-            try {
-              const ok = await handleSaveTrackAssignment(
-                selectedStudentIdsForTrack,
-                batchFinalsTrack,
-                batchModuleTitle,
-                batchModuleUrl
-              );
-              if (ok) {
-                setShowBatchAssignModal(false);
-                setSelectedStudentIdsForTrack([]);
-              }
-            } finally {
-              setBatchAssignBusy(false);
-            }
-          }}
-          className="space-y-4"
-        >
-          <div>
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-              Finals Track Option
-            </label>
-            <select
-              value={batchFinalsTrack}
-              onChange={(e) => {
-                const val = e.target.value as FinalsTrackValue;
-                setBatchFinalsTrack(val);
-                if (val === "OPENLEARNING_MODULE" && !batchModuleTitle) {
-                  const first = PRESET_OPENLEARNING_MODULES[0];
-                  if (first) {
-                    setBatchPresetModule(first.id);
-                    setBatchModuleTitle(first.title);
-                    setBatchModuleUrl(first.url);
-                  }
-                }
-              }}
-              className="folio-input w-full px-3 py-2 text-sm font-semibold"
-            >
-              <option value="OPENLEARNING_MODULE">📖 OpenLearning Module Track</option>
-              <option value="SYSTEM">💻 Creating a System (Software/App Track)</option>
-              <option value="UNDECIDED">⏳ Reset to Undecided / Pending Selection</option>
-            </select>
-          </div>
-
-          {batchFinalsTrack === "OPENLEARNING_MODULE" && (
-            <div className="rounded border border-[#D4AB50] bg-[#FFFBEB] p-3 space-y-3">
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                  Choose Preset Module
-                </label>
-                <select
-                  value={batchPresetModule}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setBatchPresetModule(val);
-                    const match = PRESET_OPENLEARNING_MODULES.find((m) => m.id === val);
-                    if (match) {
-                      setBatchModuleTitle(match.title);
-                      setBatchModuleUrl(match.url);
-                    }
-                  }}
-                  className="folio-input w-full px-2.5 py-1.5 text-xs"
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBatchAssignModal(false)}
+                  className="btn-heritage-paper flex-1 py-2 text-xs"
                 >
-                  {PRESET_OPENLEARNING_MODULES.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.title}
-                    </option>
-                  ))}
-                  <option value="custom">-- Custom / Other Module --</option>
-                </select>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={batchAssignBusy}
+                  className="btn-heritage-primary flex-1 py-2 text-xs font-bold"
+                >
+                  {batchAssignBusy ? "Saving..." : `Apply to ${selectedStudentIdsForTrack.length} Student(s)`}
+                </button>
               </div>
+            </form>
+          </ModalDrawer>
 
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                  Module Title / Name
-                </label>
-                <input
-                  required
-                  placeholder="e.g. JOSE Gamified App & Mastery Quizzes"
-                  value={batchModuleTitle}
-                  onChange={(e) => setBatchModuleTitle(e.target.value)}
-                  className="folio-input w-full px-3 py-2 text-xs"
-                />
-              </div>
+          <TemporaryPasswordDialog
+            credentials={issuedCredentials}
+            onClose={() => setIssuedCredentials(null)}
+            title={
+              issuedCredentials && issuedCredentials.length > 1
+                ? "Temporary Passwords for New Students"
+                : "Temporary Password"
+            }
+          />
 
-              <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#92400E]">
-                  Direct OpenLearning URL (Optional)
-                </label>
-                <input
-                  placeholder="https://www.openlearning.com/apc/courses/rizlife/..."
-                  value={batchModuleUrl}
-                  onChange={(e) => setBatchModuleUrl(e.target.value)}
-                  className="folio-input w-full px-3 py-2 font-mono text-[11px]"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setShowBatchAssignModal(false)}
-              className="btn-heritage-paper flex-1 py-2 text-xs"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={batchAssignBusy}
-              className="btn-heritage-primary flex-1 py-2 text-xs font-bold"
-            >
-              {batchAssignBusy ? "Saving..." : `Apply to ${selectedStudentIdsForTrack.length} Student(s)`}
-            </button>
-          </div>
-        </form>
-      </ModalDrawer>
-
-      <TemporaryPasswordDialog
-        credentials={issuedCredentials}
-        onClose={() => setIssuedCredentials(null)}
-        title={
-          issuedCredentials && issuedCredentials.length > 1
-            ? "Temporary Passwords for New Students"
-            : "Temporary Password"
-        }
-      />
-
-      <ConfirmDialog
-        open={Boolean(confirmState)}
-        onClose={() => setConfirmState(null)}
-        onConfirm={executeConfirm}
-        busy={confirmBusy}
-        title={confirmState?.title || ""}
-        description={confirmState?.description || ""}
-        highlightText={confirmState?.highlightText}
-        confirmLabel={confirmState?.confirmLabel || "Confirm"}
-        variant={confirmState?.variant || "primary"}
-      />
-    </div>
-  );
+          <ConfirmDialog
+            open={Boolean(confirmState)}
+            onClose={() => setConfirmState(null)}
+            onConfirm={executeConfirm}
+            busy={confirmBusy}
+            title={confirmState?.title || ""}
+            description={confirmState?.description || ""}
+            highlightText={confirmState?.highlightText}
+            confirmLabel={confirmState?.confirmLabel || "Confirm"}
+            variant={confirmState?.variant || "primary"}
+          />
+        </div>
+        );
 }

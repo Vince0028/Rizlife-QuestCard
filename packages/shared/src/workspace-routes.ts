@@ -10,7 +10,10 @@
  * Handlers are web-standard (Request -> Response) so they can be unit-tested without
  * Next.js; Next's route handlers accept them as-is.
  */
-import { generateStudentImportCsvTemplate } from "./excel";
+import {
+  generateStudentImportCsvTemplate,
+  generateStudentImportWorkbookTemplate,
+} from "./excel";
 import { notifyStudentSchema, updateEnrollmentTrackSchema } from "./validation";
 import {
   bulkImportStudentsForSection,
@@ -220,7 +223,27 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
         const file = form.get("file");
         if (!sectionId || !(file instanceof File)) {
           return Response.json(
-            { error: "Section ID and CSV/XLSX file are required." },
+            { error: "Section ID and an .xlsx (or .csv) spreadsheet file are required." },
+            { status: 400 }
+          );
+        }
+        const lowerName = file.name.toLowerCase();
+        if (!lowerName.endsWith(".xlsx") && !lowerName.endsWith(".csv")) {
+          return Response.json(
+            { error: "Only .xlsx (Excel) or .csv files are supported." },
+            { status: 400 }
+          );
+        }
+        const MAX_IMPORT_BYTES = 5 * 1024 * 1024; // 5 MB guardrail
+        if (file.size === 0) {
+          return Response.json(
+            { error: "Uploaded spreadsheet file is empty." },
+            { status: 400 }
+          );
+        }
+        if (file.size > MAX_IMPORT_BYTES) {
+          return Response.json(
+            { error: "Spreadsheet file exceeds the 5 MB size limit." },
             { status: 400 }
           );
         }
@@ -251,19 +274,32 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
       }),
     },
 
-    // /api/workspace/students/template (now session-guarded like every other route)
+    // /api/workspace/students/template?format=xlsx|csv (defaults to .xlsx)
     studentsTemplate: {
-      GET: guard(async () =>
-        new Response(generateStudentImportCsvTemplate(), {
-          status: 200,
-          headers: {
-            "Content-Type": "text/csv; charset=utf-8",
-            "Content-Disposition":
-              'attachment; filename="rizlife_student_import_template.csv"',
-          },
-        })
-      ),
-    },
+          GET: guard(async ({ req }) => {
+            const format = new URL(req.url).searchParams.get("format")?.toLowerCase();
+            if (format === "csv") {
+              return new Response(generateStudentImportCsvTemplate(), {
+                status: 200,
+                headers: {
+                  "Content-Type": "text/csv; charset=utf-8",
+                  "Content-Disposition":
+                    'attachment; filename="rizlife_student_import_template.csv"',
+                },
+              });
+            }
+            const buffer = await generateStudentImportWorkbookTemplate();
+            return new Response(new Uint8Array(buffer), {
+              status: 200,
+              headers: {
+                "Content-Type":
+                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "Content-Disposition":
+                'attachment; filename="rizlife_student_import_template.xlsx"',
+              },
+        });
+    }),
+  },
 
     // /api/workspace/students/notify
     studentsNotify: {
@@ -289,14 +325,14 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
 
     // /api/workspace/submissions/review
     submissionReview: {
-      POST: guard(async ({ req, session }) =>
-        Response.json({
-          ok: true,
-          submission: await reviewOrStampSubmission(await readJson(req), session),
-        })
-      ),
+    POST: guard(async ({ req, session }) =>
+      Response.json({
+        ok: true,
+        submission: await reviewOrStampSubmission(await readJson(req), session),
+      })
+    ),
     },
-  };
+};
 }
 
 export type WorkspaceRoutes = ReturnType<typeof createWorkspaceRoutes>;

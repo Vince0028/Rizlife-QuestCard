@@ -872,6 +872,7 @@ export async function createOrEnrollStudent(
 
   let studentUser = existingByEmail;
   let created = false;
+  let updated = false;
   let credential: { temporaryPassword: string; expiresAt: string } | null = null;
 
   if (!studentUser) {
@@ -896,6 +897,27 @@ export async function createOrEnrollStudent(
       new Error(`Account ${studentUser.email} already exists as ${studentUser.role}.`),
       { status: 409 }
     );
+  } else {
+    const nextMiddle = middleName !== undefined ? middleName || null : studentUser.middleName;
+    const nextCourse = courseCode ? courseCode : studentUser.courseCode;
+    const needsProfileUpdate =
+      studentUser.firstName !== firstName ||
+      studentUser.lastName !== lastName ||
+      studentUser.middleName !== nextMiddle ||
+      studentUser.courseCode !== nextCourse;
+
+    if (needsProfileUpdate) {
+      studentUser = await prisma.user.update({
+        where: { id: studentUser.id },
+        data: {
+          firstName,
+          lastName,
+          middleName: nextMiddle,
+          courseCode: nextCourse,
+        },
+      });
+      updated = true;
+    }
   }
 
   await prisma.enrollment.upsert({
@@ -911,6 +933,7 @@ export async function createOrEnrollStudent(
 
   return {
     created,
+    updated,
     /** One-time random password for a newly created account (null when linking). */
     temporaryPassword: credential?.temporaryPassword ?? null,
     temporaryPasswordExpiresAt: credential?.expiresAt ?? null,
@@ -918,6 +941,7 @@ export async function createOrEnrollStudent(
       id: studentUser.id,
       studentId: studentUser.studentId,
       firstName: studentUser.firstName,
+      middleName: studentUser.middleName,
       lastName: studentUser.lastName,
       email: studentUser.email,
       courseCode: studentUser.courseCode,
@@ -936,7 +960,8 @@ export async function bulkImportStudentsForSection(params: {
 
   let createdCount = 0;
   let enrolledExistingCount = 0;
-  // Rows the parser already rejected (missing fields, bad email) count as skipped too.
+  let updatedCount = 0;
+  // Rows the parser already rejected (missing fields, bad email, duplicates) count as skipped too.
   let skippedCount = parsed.errors.length;
   const rowErrors = [...parsed.errors];
   /** Temporary passwords for accounts this import created (shown once to the teacher). */
@@ -975,6 +1000,7 @@ export async function bulkImportStudentsForSection(params: {
         });
       } else {
         enrolledExistingCount += 1;
+        if (res.updated) updatedCount += 1;
       }
     } catch (err) {
       skippedCount += 1;
@@ -989,6 +1015,7 @@ export async function bulkImportStudentsForSection(params: {
     totalParsed: parsed.rows.length + parsed.errors.length,
     createdCount,
     enrolledExistingCount,
+    updatedCount,
     skippedCount,
     errors: rowErrors.sort((a, b) => a.rowNumber - b.rowNumber),
     credentials,

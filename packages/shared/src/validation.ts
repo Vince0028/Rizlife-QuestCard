@@ -135,6 +135,27 @@ export const createStudentSchema = z.object({
   email: z.string().trim().email("Valid APC student email required.").toLowerCase(),
 });
 
+export const studentImportRowSchema = z.object({
+  studentId: z.string().trim().min(3, "Student ID must be at least 3 characters.").max(40, "Student ID is too long."),
+  lastName: z.string().trim().min(1, "Last Name is required.").max(80, "Last Name is too long."),
+  firstName: z.string().trim().min(1, "First Name is required.").max(80, "First Name is too long."),
+  middleName: z
+    .string()
+    .trim()
+    .max(80, "Middle Name is too long.")
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  courseCode: z
+    .string()
+    .trim()
+    .max(30, "Course Code is too long.")
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  email: z.string().trim().toLowerCase().email("Invalid APC student email address."),
+});
+
 export const updateStudentSchema = z.object({
   studentId: z.string().trim().min(3, "Student ID is required.").max(40).optional().nullable(),
   firstName: z.string().trim().min(1, "First name is required.").max(80).optional(),

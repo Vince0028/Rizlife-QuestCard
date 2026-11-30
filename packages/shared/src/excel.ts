@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { formatManilaDate, formatManilaDateTime } from "./deadline";
+import { studentImportRowSchema } from "./validation";
 import type {
   StudentImportParseResult,
   StudentImportRow,
@@ -421,11 +422,26 @@ function cellToString(val: ExcelJS.CellValue): string {
   if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
     return String(val).trim();
   }
+  if (val instanceof Date) {
+    return val.toISOString();
+  }
   if (typeof val === "object") {
     if ("text" in val && typeof val.text === "string") return val.text.trim();
+    if ("richText" in val && Array.isArray(val.richText)) {
+      return val.richText
+        .map((part) => (part && typeof part.text === "string" ? part.text : ""))
+        .join("")
+        .trim();
+    }
     if ("result" in val && val.result !== undefined) return String(val.result).trim();
   }
   return String(val).trim();
+}
+
+export async function parseStudentImportWorkbook(
+  buffer: Buffer
+): Promise<StudentImportParseResult> {
+  return parseStudentImportFile(buffer, "roster.xlsx");
 }
 
 export async function parseStudentImportFile(
@@ -436,7 +452,19 @@ export async function parseStudentImportFile(
 
   if (filename.toLowerCase().endsWith(".xlsx")) {
     const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+    try {
+      await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+    } catch {
+      return {
+        rows: [],
+        errors: [
+          {
+            rowNumber: 1,
+            message: "Unable to read .xlsx workbook. Ensure the file is a valid Excel (.xlsx) spreadsheet.",
+          },
+        ],
+      };
+    }
     const sheet = wb.worksheets[0];
     if (!sheet) {
       return {
@@ -496,7 +524,7 @@ export async function parseStudentImportFile(
         {
           rowNumber: 1,
           message:
-            "Missing required columns. Expected headers: Student ID, Last Name, First Name, APC Email (optional: Middle Name, Course Code).",
+          "Missing required columns. Expected headers: Last Name, First Name, Middle Name, Student ID, Course Code, Email.",
         },
       ],
     };
@@ -504,6 +532,8 @@ export async function parseStudentImportFile(
 
   const rows: StudentImportRow[] = [];
   const errors: { rowNumber: number; message: string }[] = [];
+  const seenEmails = new Map<string, number>();
+  const seenStudentIds = new Map<string, number>();
 
   for (let r = 1; r < matrix.length; r++) {
     const { cells: line, rowNumber } = matrix[r];
@@ -529,14 +559,51 @@ export async function parseStudentImportFile(
       continue;
     }
 
+      const validated = studentImportRowSchema.safeParse({
+        studentId,
+        lastName,
+        firstName,
+        middleName,
+        courseCode,
+        email,
+      });
+      if(!validated.success) {
+      errors.push({
+        rowNumber,
+        message: validated.error.issues[0]?.message || "Invalid student row.",
+      });
+      continue;
+    }
+
+    const prevEmailRow = seenEmails.get(validated.data.email);
+    if (prevEmailRow !== undefined) {
+      errors.push({
+        rowNumber,
+        message: `Duplicate email in spreadsheet (${validated.data.email}, already on row ${prevEmailRow}).`,
+      });
+      continue;
+    }
+
+    const prevIdRow = seenStudentIds.get(validated.data.studentId);
+    if (prevIdRow !== undefined) {
+      errors.push({
+        rowNumber,
+        message: `Duplicate Student ID in spreadsheet (${validated.data.studentId}, already on row ${prevIdRow}).`,
+      });
+      continue;
+    }
+
+    seenEmails.set(validated.data.email, rowNumber);
+    seenStudentIds.set(validated.data.studentId, rowNumber);
+
     rows.push({
       rowNumber,
-      studentId,
-      lastName,
-      firstName,
-      middleName,
-      courseCode,
-      email,
+      studentId: validated.data.studentId,
+      lastName: validated.data.lastName,
+      firstName: validated.data.firstName,
+      middleName: validated.data.middleName,
+      courseCode: validated.data.courseCode,
+      email: validated.data.email,
     });
   }
 
@@ -545,8 +612,84 @@ export async function parseStudentImportFile(
 
 export function generateStudentImportCsvTemplate(): string {
   return [
-    "Student ID,Last Name,First Name,Middle Name,Course Code,APC Email",
-    "2099-000001,Dela Cruz,Juan Miguel,Reyes,BSIT,jdelacruz@student.apc.edu.ph",
-    "2099-000002,Santos,Maria Teresa,Lim,BSIT,mtsantos@student.apc.edu.ph",
+    "Last Name,First Name,Middle Name,Student ID,Course Code,Email",
+    "Dela Cruz,Juan Miguel,Reyes,2099-000001,BSIT,jdelacruz@student.apc.edu.ph",
+    "Santos,Maria Teresa,Lim,2099-000002,BSIT,mtsantos@student.apc.edu.ph",
   ].join("\r\n");
+}
+
+export async function generateStudentImportWorkbookTemplate(): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "RizLife QuestCard Management System";
+  workbook.created = new Date();
+
+  const sheet = workbook.addWorksheet("Student Roster Import");
+
+  const headers = [
+    "Last Name",
+    "First Name",
+    "Middle Name",
+    "Student ID",
+    "Course Code",
+    "Email",
+  ];
+
+  const headerRow = sheet.addRow(headers);
+  headerRow.height = 24;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, size: 11, color: { argb: "FF2C2520" } };
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FFE8DEC8" },
+    };
+    cell.border = {
+      top: { style: "thin", color: { argb: "FFD8CBB8" } },
+      bottom: { style: "medium", color: { argb: "FFC5A880" } },
+      left: { style: "thin", color: { argb: "FFD8CBB8" } },
+      right: { style: "thin", color: { argb: "FFD8CBB8" } },
+    };
+    cell.alignment = { vertical: "middle", horizontal: "left" };
+  });
+
+  const sampleRows = [
+    [
+      "Dela Cruz",
+      "Juan Miguel",
+      "Reyes",
+      "2099-000001",
+      "BSIT",
+      "jdelacruz@student.apc.edu.ph",
+    ],
+    [
+      "Santos",
+      "Maria Teresa",
+      "Lim",
+      "2099-000002",
+      "BSIT",
+      "mtsantos@student.apc.edu.ph",
+    ],
+  ];
+
+  for (const sample of sampleRows) {
+    const r = sheet.addRow(sample);
+    r.height = 20;
+    r.eachCell((cell) => {
+      cell.alignment = { vertical: "middle", horizontal: "left" };
+    });
+  }
+
+  sheet.columns = [
+    { width: 20 },
+    { width: 22 },
+    { width: 18 },
+    { width: 16 },
+    { width: 14 },
+    { width: 32 },
+  ];
+
+  sheet.views = [{ state: "frozen", xSplit: 0, ySplit: 1 }];
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer);
 }
