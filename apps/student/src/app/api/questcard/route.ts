@@ -5,6 +5,8 @@ import {
   computeLeaderboard,
   toStudentLeaderboardEntry,
 } from "@rizlife/shared/leaderboard";
+import { ensureDefaultQuestCardForSection } from "@rizlife/shared/workspace-service";
+import { getCardThemePreset } from "@rizlife/shared/quest-card-presets";
 import type {
   StudentLeaderboardEntry,
   SubmissionStatusValue,
@@ -64,50 +66,96 @@ export async function GET(req: NextRequest) {
     enrollments[0];
   const activeSection = sections.find((s) => s.id === activeEnrollment.section.id) ?? sections[0];
 
-  const [quests, mySubmissions] = await Promise.all([
-    prisma.quest.findMany({
-      where: { sectionId: activeSection.id },
-      orderBy: { taskNumber: "asc" },
-    }),
-    prisma.submission.findMany({
-      where: {
-        studentId: session.userId,
-        quest: { sectionId: activeSection.id },
-      },
-    }),
-  ]);
-
-  let leaderboardEntries: StudentLeaderboardEntry[] = [];
-  if (activeSection.leaderboardVisible) {
-    const [sectionEnrollments, allSubs] = await Promise.all([
-      prisma.enrollment.findMany({
+  const [questCards, quests, mySubmissions, myCustomizations, leaderboardData] =
+    await Promise.all([
+      ensureDefaultQuestCardForSection(activeSection.id),
+      prisma.quest.findMany({
         where: { sectionId: activeSection.id },
+        orderBy: { taskNumber: "asc" },
+      }),
+      prisma.submission.findMany({
+        where: {
+          studentId: session.userId,
+          quest: { sectionId: activeSection.id },
+        },
         include: {
-          student: {
-            select: {
-              id: true,
-              studentId: true,
-              firstName: true,
-              middleName: true,
-              lastName: true,
-              courseCode: true,
-            },
+          stampedBy: {
+            select: { firstName: true, lastName: true },
           },
         },
       }),
-      prisma.submission.findMany({
-        where: { quest: { sectionId: activeSection.id } },
-        select: {
-          studentId: true,
-          questId: true,
-          status: true,
-          firstSubmittedAt: true,
-          submittedAt: true,
-          stampedAt: true,
-        },
+      prisma.studentQuestCardCustomization.findMany({
+        where: { studentId: session.userId },
       }),
+      activeSection.leaderboardVisible
+        ? Promise.all([
+            prisma.enrollment.findMany({
+              where: { sectionId: activeSection.id },
+              include: {
+                student: {
+                  select: {
+                    id: true,
+                    studentId: true,
+                    firstName: true,
+                    middleName: true,
+                    lastName: true,
+                    courseCode: true,
+                  },
+                },
+              },
+            }),
+            prisma.submission.findMany({
+              where: { quest: { sectionId: activeSection.id } },
+              select: {
+                studentId: true,
+                questId: true,
+                status: true,
+                firstSubmittedAt: true,
+                submittedAt: true,
+                stampedAt: true,
+              },
+            }),
+          ])
+        : Promise.resolve(null),
     ]);
 
+  const requestedCardId = req.nextUrl.searchParams.get("questCardId");
+  const activeQuestCard =
+    questCards.find((c) => c.id === requestedCardId) ??
+    questCards.find((c) => c.isDefault) ??
+    questCards[0];
+
+  const customizationByCardId = new Map(
+    myCustomizations.map((c) => [c.questCardId, c])
+  );
+
+  const savedCustom = activeQuestCard
+    ? customizationByCardId.get(activeQuestCard.id)
+    : undefined;
+  const fallbackTheme = getCardThemePreset(activeQuestCard?.themePreset);
+  const cardCustomization = savedCustom
+    ? {
+        themePreset: savedCustom.themePreset,
+        outerBgColor: savedCustom.outerBgColor,
+        surfaceBgColor: savedCustom.surfaceBgColor,
+        accentColor: savedCustom.accentColor,
+        borderStyle: savedCustom.borderStyle,
+        bannerStyle: savedCustom.bannerStyle,
+        showWatermark: savedCustom.showWatermark,
+      }
+    : {
+        themePreset: fallbackTheme.themePreset,
+        outerBgColor: fallbackTheme.outerBgColor,
+        surfaceBgColor: fallbackTheme.surfaceBgColor,
+        accentColor: fallbackTheme.accentColor,
+        borderStyle: fallbackTheme.borderStyle,
+        bannerStyle: fallbackTheme.bannerStyle,
+        showWatermark: fallbackTheme.showWatermark,
+      };
+
+  let leaderboardEntries: StudentLeaderboardEntry[] = [];
+  if (leaderboardData) {
+    const [sectionEnrollments, allSubs] = leaderboardData;
     // Classmates' student numbers, middle names and internal ranking data stay server-side.
     leaderboardEntries = computeLeaderboard(
       sectionEnrollments.map((e) => e.student),
@@ -128,8 +176,32 @@ export async function GET(req: NextRequest) {
       assignedModuleTitle: activeEnrollment.assignedModuleTitle,
       assignedModuleUrl: activeEnrollment.assignedModuleUrl,
     },
+    questCards: questCards.map((c) => ({
+      id: c.id,
+      sectionId: c.sectionId,
+      title: c.title,
+      subtitle: c.subtitle,
+      description: c.description,
+      defaultStampId: c.defaultStampId,
+      themePreset: c.themePreset,
+      isDefault: c.isDefault,
+    })),
+    activeQuestCard: activeQuestCard
+      ? {
+          id: activeQuestCard.id,
+          sectionId: activeQuestCard.sectionId,
+          title: activeQuestCard.title,
+          subtitle: activeQuestCard.subtitle,
+          description: activeQuestCard.description,
+          defaultStampId: activeQuestCard.defaultStampId,
+          themePreset: activeQuestCard.themePreset,
+          isDefault: activeQuestCard.isDefault,
+        }
+      : null,
+    cardCustomization,
     quests: quests.map((q) => ({
       id: q.id,
+      questCardId: q.questCardId ?? null,
       taskNumber: q.taskNumber,
       title: q.title,
       description: q.description,
@@ -144,6 +216,10 @@ export async function GET(req: NextRequest) {
       submissionUrl: s.submissionUrl,
       studentNote: s.studentNote,
       status: s.status,
+      stampId: s.stampId ?? null,
+      stampedByName: s.stampedBy
+        ? `${s.stampedBy.firstName} ${s.stampedBy.lastName}`
+        : null,
       teacherFeedback: s.teacherFeedback,
       submittedAt: s.submittedAt ? s.submittedAt.toISOString() : null,
       stampedAt: s.stampedAt ? s.stampedAt.toISOString() : null,

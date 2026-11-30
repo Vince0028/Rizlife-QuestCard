@@ -14,6 +14,8 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: "danger" | "warning" | "primary";
   busy?: boolean;
+  /** Optional custom visual icon (e.g. StampPresetGraphic when confirming a stamp). */
+  customIcon?: React.ReactNode;
 }
 
 export function ConfirmDialog({
@@ -27,6 +29,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   variant = "primary",
   busy = false,
+  customIcon,
 }: ConfirmDialogProps) {
   useEffect(() => {
     if (!open) return;
@@ -87,11 +90,17 @@ export function ConfirmDialog({
         <div className="p-5 sm:p-6">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
-              <div
-                className={`flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] ${iconBg}`}
-              >
-                <Icon className="h-5 w-5" />
-              </div>
+              {customIcon ? (
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center">
+                  {customIcon}
+                </div>
+              ) : (
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] ${iconBg}`}
+                >
+                  <Icon className="h-5 w-5" />
+                </div>
+              )}
               <div>
                 <h3 className="font-display text-lg font-bold text-[#16192C]">
                   {title}

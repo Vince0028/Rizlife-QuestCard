@@ -8,6 +8,8 @@ interface ModalDrawerProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  maxWidthClass?: string;
+  centered?: boolean;
   children: React.ReactNode;
 }
 
@@ -16,14 +18,26 @@ export function ModalDrawer({
   onClose,
   title,
   subtitle,
+  maxWidthClass = "max-w-lg",
+  centered = false,
   children,
 }: ModalDrawerProps) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-end bg-[#16192C]/55 backdrop-blur-[1px]">
+    <div
+      className={`fixed inset-0 z-50 flex items-center bg-[#16192C]/55 backdrop-blur-[1px] ${
+        centered ? "justify-center p-4" : "justify-end"
+      }`}
+    >
       <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
-      <div className="relative z-10 flex h-full w-full max-w-lg flex-col border-l-2 border-[#16192C] bg-[#FAF6EC] shadow-2xl">
+      <div
+        className={`relative z-10 flex w-full ${maxWidthClass} flex-col bg-[#FAF6EC] ${
+          centered
+            ? "max-h-[90vh] border-2 border-[#16192C] shadow-[10px_10px_0_rgba(22,25,44,0.28)]"
+            : "h-full border-l-2 border-[#16192C] shadow-2xl"
+        }`}
+      >
         <div className="flex items-start justify-between gap-3 border-b-2 border-[#C59B42] bg-[#16192C] px-5 py-4 text-[#FAF6EC]">
           <div>
             {subtitle && (

@@ -36,7 +36,8 @@ function getSupabaseRestCredentials(): RemoteCreds | null {
   return { url: url.replace(/\/$/, ""), key };
 }
 
-const SYNC_TTL_MS = 1200;
+const SYNC_TTL_MS = 5_000;
+const STALE_TTL_MS = 30_000;
 const RETRY_AFTER_FAILURE_MS = IS_PRODUCTION ? 0 : 15_000;
 const MIRROR_WRITE_INTERVAL_MS = 30_000;
 const PAGE_SIZE = 1000;
@@ -115,11 +116,27 @@ const unsupportedRemoteColumns: Record<TableName, Set<string>> = {
   User: new Set(),
   Section: new Set(),
   Enrollment: new Set(),
+  QuestCard: new Set(),
+  StudentQuestCardCustomization: new Set(),
   Quest: new Set(),
   Submission: new Set(),
   EmailDigestLog: new Set(),
   SystemSetting: new Set(),
 };
+
+/** Optional new tables that may not exist on Supabase until their SQL migration is run. */
+const unsupportedRemoteTables = new Set<TableName>();
+
+function isMissingTableError(err: unknown): boolean {
+  const msg = (err as Error)?.message ?? "";
+  return (
+    msg.includes("42P01") ||
+    msg.includes("PGRST205") ||
+    /HTTP 404/i.test(msg) ||
+    /Could not find the table/i.test(msg) ||
+    /relation .* does not exist/i.test(msg)
+  );
+}
 
 function detectMissingColumn(table: TableName, err: unknown): string | null {
   const msg = (err as Error)?.message ?? "";
@@ -159,6 +176,9 @@ function snapshotColumns(table: TableName): string {
  * migrated in Supabase yet (42703), excludes that column and retries automatically.
  */
 async function fetchTable(creds: RemoteCreds, table: TableName): Promise<AnyRecord[]> {
+  if (unsupportedRemoteTables.has(table)) {
+    return loadLocalStore()[table] ?? [];
+  }
   for (let attempt = 0; attempt < 8; attempt++) {
     const select = encodeURIComponent(snapshotColumns(table));
     const rows: AnyRecord[] = [];
@@ -169,16 +189,33 @@ async function fetchTable(creds: RemoteCreds, table: TableName): Promise<AnyReco
           table,
           "read",
           `?select=${select}&order=id.asc&offset=${rows.length}&limit=${PAGE_SIZE}`,
-          { method: "GET", headers: { Prefer: "count=exact" } }
+          { method: "GET" }
         );
         const page = (await res.json()) as AnyRecord[];
         rows.push(...page);
-        const total = Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1]);
-        if (page.length === 0) break;
-        if (Number.isFinite(total) ? rows.length >= total : page.length < PAGE_SIZE) break;
+        if (page.length < PAGE_SIZE) break;
       }
-      return rows.map((r) => hydrateRow(table, r, true));
+      const hydrated = rows.map((r) => hydrateRow(table, r, true));
+      if (!IS_PRODUCTION && unsupportedRemoteColumns[table].size > 0) {
+        const localRows = loadLocalStore()[table] ?? [];
+        const localById = new Map(localRows.map((lr) => [lr.id, lr]));
+        for (const row of hydrated) {
+          const local = localById.get(row.id);
+          if (!local) continue;
+          for (const col of unsupportedRemoteColumns[table]) {
+            if (local[col] !== undefined) row[col] = local[col];
+          }
+        }
+      }
+      return hydrated;
     } catch (err) {
+      if (
+        (table === "QuestCard" || table === "StudentQuestCardCustomization") &&
+        isMissingTableError(err)
+      ) {
+        unsupportedRemoteTables.add(table);
+        return loadLocalStore()[table] ?? [];
+      }
       const missingCol = detectMissingColumn(table, err);
       if (missingCol && !unsupportedRemoteColumns[table].has(missingCol)) {
         unsupportedRemoteColumns[table].add(missingCol);
@@ -224,6 +261,9 @@ function chunk<T>(items: T[], size: number): T[][] {
 }
 
 export async function remoteInsert(creds: RemoteCreds, table: TableName, record: AnyRecord): Promise<AnyRecord> {
+  if (unsupportedRemoteTables.has(table)) {
+    return hydrateRow(table, record);
+  }
   for (let attempt = 0; attempt < 8; attempt++) {
     const payload = stripUnsupportedColumns(table, record);
     try {
@@ -235,6 +275,13 @@ export async function remoteInsert(creds: RemoteCreds, table: TableName, record:
       const [row] = (await res.json()) as AnyRecord[];
       return hydrateRow(table, { ...record, ...(row ?? payload) });
     } catch (err) {
+      if (
+        (table === "QuestCard" || table === "StudentQuestCardCustomization") &&
+        isMissingTableError(err)
+      ) {
+        unsupportedRemoteTables.add(table);
+        return hydrateRow(table, record);
+      }
       const missingCol = detectMissingColumn(table, err);
       if (missingCol && !unsupportedRemoteColumns[table].has(missingCol)) {
         unsupportedRemoteColumns[table].add(missingCol);
@@ -247,6 +294,10 @@ export async function remoteInsert(creds: RemoteCreds, table: TableName, record:
 }
 
 export async function remotePatch(creds: RemoteCreds, table: TableName, ids: string[], patch: AnyRecord): Promise<AnyRecord[]> {
+  if (unsupportedRemoteTables.has(table)) {
+    const source = remoteCache;
+    return source ? source[table].filter((r) => ids.includes(r.id)).map((r) => hydrateRow(table, { ...r, ...patch })) : [];
+  }
   for (let attempt = 0; attempt < 8; attempt++) {
     const payload = stripUnsupportedColumns(table, patch);
     if (Object.keys(payload).length === 0) {
@@ -265,6 +316,14 @@ export async function remotePatch(creds: RemoteCreds, table: TableName, ids: str
       }
       return out;
     } catch (err) {
+      if (
+        (table === "QuestCard" || table === "StudentQuestCardCustomization") &&
+        isMissingTableError(err)
+      ) {
+        unsupportedRemoteTables.add(table);
+        const source = remoteCache;
+        return source ? source[table].filter((r) => ids.includes(r.id)).map((r) => hydrateRow(table, { ...r, ...patch })) : [];
+      }
       const missingCol = detectMissingColumn(table, err);
       if (missingCol && !unsupportedRemoteColumns[table].has(missingCol)) {
         unsupportedRemoteColumns[table].add(missingCol);
@@ -277,6 +336,10 @@ export async function remotePatch(creds: RemoteCreds, table: TableName, ids: str
 }
 
 export async function remoteDelete(creds: RemoteCreds, table: TableName, ids: string[]): Promise<AnyRecord[]> {
+  if (unsupportedRemoteTables.has(table)) {
+    const source = remoteCache;
+    return source ? source[table].filter((r) => ids.includes(r.id)).map((r) => cloneRow(r)) : [];
+  }
   const out: AnyRecord[] = [];
   for (const part of chunk(ids, ID_CHUNK)) {
     const res = await remoteFetch(creds, table, "delete", `?${idInFilter(part)}`, {
@@ -300,12 +363,15 @@ function writeMirror(store: Store, force = false) {
   }
 }
 
-function pullRemote(creds: RemoteCreds): Promise<Store> {
+function pullRemote(creds: RemoteCreds, resetSchemaCache = false): Promise<Store> {
   if (inflightSync) return inflightSync;
   const generationAtStart = cacheGeneration;
   inflightSync = (async () => {
     try {
-      for (const t of TABLE_NAMES) unsupportedRemoteColumns[t].clear();
+      if (resetSchemaCache) {
+        for (const t of TABLE_NAMES) unsupportedRemoteColumns[t].clear();
+        unsupportedRemoteTables.clear();
+      }
       const entries = await Promise.all(TABLE_NAMES.map(async (t) => [t, await fetchTable(creds, t)] as const));
       const pulled = Object.fromEntries(entries) as Store;
       if (remoteCache && generationAtStart !== cacheGeneration) {
@@ -355,11 +421,19 @@ export async function getContext(forceRefresh = false): Promise<Ctx> {
   if (remoteStatus === "unavailable" && now - lastFailureAt < RETRY_AFTER_FAILURE_MS) {
     return fallbackToLocal(lastFailureNotice || "[RizLife Supabase] PostgREST unavailable.");
   }
-  if (!forceRefresh && remoteCache && remoteStatus === "ready" && now - lastSyncAt < SYNC_TTL_MS) {
-    return { store: remoteCache, remote: creds };
+  if (!forceRefresh && remoteCache && remoteStatus === "ready") {
+    const age = now - lastSyncAt;
+    if (age < SYNC_TTL_MS) {
+      return { store: remoteCache, remote: creds };
+    }
+    if (age < STALE_TTL_MS) {
+      // Stale-while-revalidate: serve cached snapshot immediately and refresh in background.
+      void pullRemote(creds).catch(() => {});
+      return { store: remoteCache, remote: creds };
+    }
   }
   try {
-    const store = await pullRemote(creds);
+    const store = await pullRemote(creds, forceRefresh);
     return { store, remote: creds };
   } catch (err) {
     remoteStatus = "unavailable";
@@ -401,6 +475,9 @@ export function commitRemote(apply: (store: Store) => void) {
   cacheGeneration += 1;
   if (remoteCache) {
     apply(remoteCache);
-    writeMirror(remoteCache, true);
+    const snapshot = remoteCache;
+    if (!IS_PRODUCTION) {
+      setImmediate(() => writeMirror(snapshot));
+    }
   }
 }

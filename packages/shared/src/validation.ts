@@ -110,12 +110,14 @@ export const reviewSubmissionSchema = z.object({
   questId: z.string().min(1),
   studentId: z.string().min(1),
   action: z.enum(["STAMP", "NEEDS_REVISION", "RESET"]),
+  stampId: z.string().trim().max(60).optional().nullable(),
   teacherFeedback: z.string().max(1000).optional().nullable(),
   submissionUrl: z.string().trim().optional().nullable(),
 });
 
 export const questPayloadSchema = z.object({
   sectionId: z.string().min(1),
+  questCardId: z.string().trim().max(64).optional().nullable(),
   taskNumber: z.coerce.number().int().min(1).max(60).optional(),
   title: z.string().trim().min(2, "Quest title is required.").max(140),
   description: z.string().trim().min(2, "Instructions are required.").max(4000),
@@ -123,6 +125,35 @@ export const questPayloadSchema = z.object({
   openlearningUrl: z.string().trim().optional().nullable(),
   startDate: z.string().optional().nullable(),
   deadline: z.string().optional().nullable(),
+});
+
+const hexColorSchema = z
+  .string()
+  .trim()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Color must be a valid hex code (e.g. #16192C).");
+
+export const createQuestCardSchema = z.object({
+  sectionId: z.string().min(1, "Section ID is required."),
+  title: z.string().trim().min(2, "Card title is required.").max(80),
+  subtitle: z.string().trim().min(2, "Card subtitle is required.").max(120),
+  description: z.string().trim().max(500).optional().nullable(),
+  defaultStampId: z.string().trim().min(1).max(60).default("rizal-piso"),
+  themePreset: z.string().trim().min(1).max(60).default("heritage-parchment"),
+  isDefault: z.boolean().optional().default(false),
+});
+
+export const studentCardCustomizationSchema = z.object({
+  sectionId: z.string().min(1, "Section ID is required."),
+  questCardId: z.string().min(1, "Quest Card ID is required."),
+  themePreset: z.string().trim().min(1).max(60).default("heritage-parchment"),
+  outerBgColor: hexColorSchema,
+  surfaceBgColor: hexColorSchema,
+  accentColor: hexColorSchema,
+  borderStyle: z.enum(["solid", "double", "dashed", "ornate"]).default("solid"),
+  bannerStyle: z
+    .enum(["vintage-collage", "solid-crest", "minimal-stripe", "manila-grid"])
+    .default("vintage-collage"),
+  showWatermark: z.boolean().default(true),
 });
 
 export const createStudentSchema = z.object({
