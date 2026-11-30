@@ -27,9 +27,11 @@ import { computeLeaderboard } from "../leaderboard";
 import { buildDigestEmailHtml } from "../digest";
 import {
   generateStudentImportCsvTemplate,
+  generateStudentImportWorkbookTemplate,
   generateTrackerCsv,
   generateTrackerWorkbook,
   parseStudentImportFile,
+  parseStudentImportWorkbook,
 } from "../excel";
 
 async function run() {
@@ -258,6 +260,18 @@ async function run() {
   assert.equal(parsedImport.rows[0].lastName, "Dela Cruz");
   assert.equal(parsedImport.rows[0].firstName, "Juan Miguel");
   assert.equal(parsedImport.rows[0].middleName, "Reyes");
+
+  const xlsxTemplateBuf = await generateStudentImportWorkbookTemplate();
+  assert.ok(xlsxTemplateBuf.byteLength > 1000, "XLSX template buffer should be generated");
+  const parsedXlsx = await parseStudentImportWorkbook(xlsxTemplateBuf);
+  assert.equal(parsedXlsx.errors.length, 0);
+  assert.equal(parsedXlsx.rows.length, 2);
+  assert.equal(parsedXlsx.rows[0].lastName, "Dela Cruz");
+  assert.equal(parsedXlsx.rows[0].firstName, "Juan Miguel");
+  assert.equal(parsedXlsx.rows[0].middleName, "Reyes");
+  assert.equal(parsedXlsx.rows[0].studentId, "2099-000001");
+  assert.equal(parsedXlsx.rows[0].courseCode, "BSIT");
+  assert.equal(parsedXlsx.rows[0].email, "jdelacruz@student.apc.edu.ph");
 
   // 8. Submission lifecycle (resubmit after revision, stamped lock) + threshold digest
   await runSubmissionLifecycleChecks();

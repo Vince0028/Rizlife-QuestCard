@@ -4,6 +4,7 @@
  * JSON DB from ./test-env with an injected session.
  */
 import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
 import { NextRequest } from "next/server";
 import { prisma } from "../db";
 import { PORTAL_COOKIES, signSessionToken } from "../auth";
@@ -269,6 +270,72 @@ async function runStudentScopingChecks() {
   assert.equal(imported.skippedCount, 2, "parse errors and failed rows are both skipped");
   assert.equal(imported.totalParsed, 4);
   assert.deepEqual(imported.errors.map((e) => e.rowNumber), [4, 5], "errors cite the real file lines");
+
+  // Full .xlsx template download + modified .xlsx import round-trip
+  const tplRes = await call(routes.studentsTemplate.GET, "/students/template", json("GET"));
+  assert.equal(tplRes.status, 200);
+  assert.match(tplRes.headers.get("content-type") ?? "", /spreadsheetml\.sheet/);
+  const tplWb = new ExcelJS.Workbook();
+  await tplWb.xlsx.load(await tplRes.arrayBuffer());
+  assert.ok(tplWb.worksheets[0], "template has a worksheet");
+
+  const wb = new ExcelJS.Workbook();
+  const sheet = wb.addWorksheet("Roster");
+  sheet.addRow(["Last Name", "First Name", "Middle Name", "Student ID", "Course Code", "Email"]);
+  sheet.addRow(["Dela Cruz", "Juan", "Reyes", "2099-930010", "BSIT", "j.delacruz10@student.apc.edu.ph"]);
+  sheet.addRow(["Two", "Row", "UpdatedMiddle", "2099-920001", "BSCS", "row.two@student.apc.edu.ph"]);
+  sheet.addRow(["Duplicate", "Id", "", "2099-930010", "BSIT", "dup.id@student.apc.edu.ph"]);
+  sheet.addRow(["Bad", "Email", "", "2099-930011", "BSIT", "not-an-email"]);
+  const xlsxBuf = Buffer.from(await wb.xlsx.writeBuffer());
+
+  const xlsxForm = new FormData();
+  xlsxForm.set("sectionId", secC.id);
+  xlsxForm.set(
+    "file",
+    new File([new Uint8Array(xlsxBuf)], "roster.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    })
+  );
+  const xlsxImported = (await (
+    await call(routes.studentsImport.POST, "/students/import", { method: "POST", body: xlsxForm })
+  ).json()) as {
+    totalParsed: number;
+    createdCount: number;
+    enrolledExistingCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    errors: { rowNumber: number; message: string }[];
+  };
+  assert.equal(xlsxImported.totalParsed, 4);
+  assert.equal(xlsxImported.createdCount, 1);
+  assert.equal(xlsxImported.enrolledExistingCount, 1);
+  assert.equal(xlsxImported.updatedCount, 1);
+  assert.equal(xlsxImported.skippedCount, 2);
+  assert.deepEqual(
+    xlsxImported.errors.map((e) => e.rowNumber),
+    [4, 5],
+    "XLSX duplicate and malformed email rows report exact row numbers"
+  );
+  const createdUser = await prisma.user.findUnique({
+    where: { email: "j.delacruz10@student.apc.edu.ph" },
+  });
+  assert.ok(createdUser);
+  assert.equal(createdUser.lastName, "Dela Cruz");
+  assert.equal(createdUser.firstName, "Juan");
+  assert.equal(createdUser.middleName, "Reyes");
+  assert.equal(createdUser.mustChangePassword, true);
+  assert.ok(createdUser.passwordHash, "default hashed password initialized");
+
+  // Unsupported extension is rejected with 400
+  const badExtForm = new FormData();
+  badExtForm.set("sectionId", secC.id);
+  badExtForm.set("file", new File(["hello"], "roster.txt", { type: "text/plain" }));
+  const badExtRes = await call(routes.studentsImport.POST, "/students/import", {
+    method: "POST",
+    body: badExtForm,
+  });
+  assert.equal(badExtRes.status, 400);
+
   current = null;
 }
 

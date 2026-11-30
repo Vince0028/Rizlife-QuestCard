@@ -105,37 +105,89 @@ async function remoteFetch(creds: RemoteCreds, table: TableName, action: string,
   return res;
 }
 
-/** Snapshot column list for a table: every schema column except the lazy ones. */
+/**
+ * Columns absent on the connected Supabase Postgres instance (HTTP 400, 42703 / PGRST204)
+ * when a migration SQL hasn't been executed yet. Stripped from writes and filled with
+ * schema defaults on reads so the portals keep working instead of crashing or dropping
+ * to the local JSON mirror.
+ */
+const unsupportedRemoteColumns: Record<TableName, Set<string>> = {
+  User: new Set(),
+  Section: new Set(),
+  Enrollment: new Set(),
+  Quest: new Set(),
+  Submission: new Set(),
+  EmailDigestLog: new Set(),
+  SystemSetting: new Set(),
+};
+
+function detectMissingColumn(table: TableName, err: unknown): string | null {
+  const msg = (err as Error)?.message ?? "";
+  // PostgREST / Postgres 42703 or PGRST204 patterns:
+  //   column User.sessionVersion does not exist
+  //   Could not find the 'sessionVersion' column of 'User' in the schema cache
+  const m1 = new RegExp(`column\\s+"?${table}"?\\."?([A-Za-z0-9_]+)"?\\s+does not exist`, "i").exec(msg);
+  if (m1?.[1] && m1[1] in SCHEMA[table].columns) return m1[1];
+  const m2 = /Could not find the '([A-Za-z0-9_]+)' column/i.exec(msg);
+  if (m2?.[1] && m2[1] in SCHEMA[table].columns) return m2[1];
+  return null;
+}
+
+function stripUnsupportedColumns(table: TableName, record: AnyRecord): AnyRecord {
+  const unsupported = unsupportedRemoteColumns[table];
+  if (unsupported.size === 0) return record;
+  const out: AnyRecord = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!unsupported.has(k)) out[k] = v;
+  }
+  return out;
+}
+
+/** Snapshot column list for a table: every schema column except the lazy or unsupported ones. */
 function snapshotColumns(table: TableName): string {
   const lazy = LAZY_REMOTE_COLUMNS[table] ?? [];
+  const unsupported = unsupportedRemoteColumns[table];
   return Object.keys(SCHEMA[table].columns)
-    .filter((c) => !lazy.includes(c))
+    .filter((c) => !lazy.includes(c) && !unsupported.has(c))
     .map((c) => `"${c}"`)
     .join(",");
 }
 
 /**
  * Reads every row (minus lazy columns); PostgREST caps responses at `max-rows`
- * (1000 on Supabase), so page through.
+ * (1000 on Supabase), so page through. If a newly added schema column hasn't been
+ * migrated in Supabase yet (42703), excludes that column and retries automatically.
  */
 async function fetchTable(creds: RemoteCreds, table: TableName): Promise<AnyRecord[]> {
-  const select = encodeURIComponent(snapshotColumns(table));
-  const rows: AnyRecord[] = [];
-  for (;;) {
-    const res = await remoteFetch(
-      creds,
-      table,
-      "read",
-      `?select=${select}&order=id.asc&offset=${rows.length}&limit=${PAGE_SIZE}`,
-      { method: "GET", headers: { Prefer: "count=exact" } }
-    );
-    const page = (await res.json()) as AnyRecord[];
-    rows.push(...page);
-    const total = Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1]);
-    if (page.length === 0) break;
-    if (Number.isFinite(total) ? rows.length >= total : page.length < PAGE_SIZE) break;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const select = encodeURIComponent(snapshotColumns(table));
+    const rows: AnyRecord[] = [];
+    try {
+      for (;;) {
+        const res = await remoteFetch(
+          creds,
+          table,
+          "read",
+          `?select=${select}&order=id.asc&offset=${rows.length}&limit=${PAGE_SIZE}`,
+          { method: "GET", headers: { Prefer: "count=exact" } }
+        );
+        const page = (await res.json()) as AnyRecord[];
+        rows.push(...page);
+        const total = Number(/\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1]);
+        if (page.length === 0) break;
+        if (Number.isFinite(total) ? rows.length >= total : page.length < PAGE_SIZE) break;
+      }
+      return rows.map((r) => hydrateRow(table, r, true));
+    } catch (err) {
+      const missingCol = detectMissingColumn(table, err);
+      if (missingCol && !unsupportedRemoteColumns[table].has(missingCol)) {
+        unsupportedRemoteColumns[table].add(missingCol);
+        continue;
+      }
+      throw err;
+    }
   }
-  return rows.map((r) => hydrateRow(table, r, true));
+  return [];
 }
 
 /** Loads `columns` for the given row ids: id -> { column: value }. */
@@ -172,26 +224,56 @@ function chunk<T>(items: T[], size: number): T[][] {
 }
 
 export async function remoteInsert(creds: RemoteCreds, table: TableName, record: AnyRecord): Promise<AnyRecord> {
-  const res = await remoteFetch(creds, table, "insert", "", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-    body: JSON.stringify(serializeRow(record)),
-  });
-  const [row] = (await res.json()) as AnyRecord[];
-  return hydrateRow(table, row ?? record);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const payload = stripUnsupportedColumns(table, record);
+    try {
+      const res = await remoteFetch(creds, table, "insert", "", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+        body: JSON.stringify(serializeRow(payload)),
+      });
+      const [row] = (await res.json()) as AnyRecord[];
+      return hydrateRow(table, { ...record, ...(row ?? payload) });
+    } catch (err) {
+      const missingCol = detectMissingColumn(table, err);
+      if (missingCol && !unsupportedRemoteColumns[table].has(missingCol)) {
+        unsupportedRemoteColumns[table].add(missingCol);
+        continue;
+      }
+      throw err;
+    }
+  }
+  return hydrateRow(table, record);
 }
 
 export async function remotePatch(creds: RemoteCreds, table: TableName, ids: string[], patch: AnyRecord): Promise<AnyRecord[]> {
-  const out: AnyRecord[] = [];
-  for (const part of chunk(ids, ID_CHUNK)) {
-    const res = await remoteFetch(creds, table, "update", `?${idInFilter(part)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", Prefer: "return=representation" },
-      body: JSON.stringify(serializeRow(patch)),
-    });
-    out.push(...((await res.json()) as AnyRecord[]).map((r) => hydrateRow(table, r)));
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const payload = stripUnsupportedColumns(table, patch);
+    if (Object.keys(payload).length === 0) {
+      const source = remoteCache;
+      return source ? source[table].filter((r) => ids.includes(r.id)).map((r) => hydrateRow(table, { ...r, ...patch })) : [];
+    }
+    try {
+      const out: AnyRecord[] = [];
+      for (const part of chunk(ids, ID_CHUNK)) {
+        const res = await remoteFetch(creds, table, "update", `?${idInFilter(part)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Prefer: "return=representation" },
+          body: JSON.stringify(serializeRow(payload)),
+        });
+        out.push(...((await res.json()) as AnyRecord[]).map((r) => hydrateRow(table, { ...r, ...patch })));
+      }
+      return out;
+    } catch (err) {
+      const missingCol = detectMissingColumn(table, err);
+      if (missingCol && !unsupportedRemoteColumns[table].has(missingCol)) {
+        unsupportedRemoteColumns[table].add(missingCol);
+        continue;
+      }
+      throw err;
+    }
   }
-  return out;
+  return [];
 }
 
 export async function remoteDelete(creds: RemoteCreds, table: TableName, ids: string[]): Promise<AnyRecord[]> {
@@ -218,11 +300,12 @@ function writeMirror(store: Store, force = false) {
   }
 }
 
-async function pullRemote(creds: RemoteCreds): Promise<Store> {
+function pullRemote(creds: RemoteCreds): Promise<Store> {
   if (inflightSync) return inflightSync;
   const generationAtStart = cacheGeneration;
   inflightSync = (async () => {
     try {
+      for (const t of TABLE_NAMES) unsupportedRemoteColumns[t].clear();
       const entries = await Promise.all(TABLE_NAMES.map(async (t) => [t, await fetchTable(creds, t)] as const));
       const pulled = Object.fromEntries(entries) as Store;
       if (remoteCache && generationAtStart !== cacheGeneration) {
