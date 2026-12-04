@@ -944,6 +944,11 @@ export function StudentDashboardClient({
                         <div className="text-xs">
                           <div className="font-bold text-[#09592C]">
                             Teacher Stamp: {appliedPreset.name}
+                            {sub?.exempted && (
+                              <span className="ml-1.5 border border-[#0E8F47] bg-white px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide">
+                                Exempted
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-[#14532D]">
                             {sub?.stampedByName
@@ -1014,8 +1019,14 @@ export function StudentDashboardClient({
                     <div className="border-2 border-[#0E8F47] bg-[#DCFCE7] p-4 text-center">
                       <CheckCircle2 className="mx-auto h-8 w-8 text-[#0E8F47]" />
                       <div className="mt-2 font-display text-base font-bold text-[#09592C]">
-                        Quest Verified &amp; Stamped!
+                        {sub?.exempted ? "Exempted — Stamped" : "Quest Verified & Stamped!"}
                       </div>
+                      {sub?.exempted && (
+                        <p className="mt-1 text-xs text-[#166534]">
+                          Your instructor marked you exempt from this task (System Project
+                          track), so no submission is needed.
+                        </p>
+                      )}
                       <p className="mt-1 text-xs text-[#166534]">
                         Stamped on {formatShortDate(sub?.stampedAt ?? null)}
                       </p>

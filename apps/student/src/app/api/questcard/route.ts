@@ -113,6 +113,7 @@ export async function GET(req: NextRequest) {
                 firstSubmittedAt: true,
                 submittedAt: true,
                 stampedAt: true,
+                exempted: true,
               },
             }),
           ])
@@ -223,6 +224,7 @@ export async function GET(req: NextRequest) {
       teacherFeedback: s.teacherFeedback,
       submittedAt: s.submittedAt ? s.submittedAt.toISOString() : null,
       stampedAt: s.stampedAt ? s.stampedAt.toISOString() : null,
+      exempted: s.exempted ?? false,
     })),
     leaderboard: {
       visible: activeSection.leaderboardVisible,

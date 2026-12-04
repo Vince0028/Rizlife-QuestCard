@@ -116,6 +116,8 @@ model Enrollment {
   finalsTrack         FinalsTrack @default(UNDECIDED)
   assignedModuleTitle String?
   assignedModuleUrl   String?
+  /// Teacher marked this student exempt from tasks flagged `exemptForMarked` (Auto Stamp).
+  isExempt            Boolean     @default(false)
   enrolledAt          DateTime    @default(now())
 
   student User    @relation(fields: [studentId], references: [id], onDelete: Cascade)
@@ -175,6 +177,8 @@ model Quest {
   openlearningUrl String?
   startDate       DateTime?
   deadline        DateTime?
+  /// Exempt for students whose enrollment is `isExempt` (they get an Auto Stamp).
+  exemptForMarked Boolean       @default(false)
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
@@ -201,6 +205,8 @@ model Submission {
   stampedAt        DateTime?
   stampedById      String?
   includedInDigest Boolean          @default(false)
+  /// Created by Auto Stamp for an exempt student (no link; not counted for speed rank).
+  exempted         Boolean          @default(false)
   updatedAt        DateTime         @updatedAt
 
   quest     Quest @relation(fields: [questId], references: [id], onDelete: Cascade)

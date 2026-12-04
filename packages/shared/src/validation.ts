@@ -125,6 +125,7 @@ export const questPayloadSchema = z.object({
   openlearningUrl: z.string().trim().optional().nullable(),
   startDate: z.string().optional().nullable(),
   deadline: z.string().optional().nullable(),
+  exemptForMarked: z.boolean().optional(),
 });
 
 const hexColorSchema = z
@@ -205,6 +206,15 @@ export const updateEnrollmentTrackSchema = z.object({
   finalsTrack: z.enum(["UNDECIDED", "SYSTEM", "OPENLEARNING_MODULE"]),
   assignedModuleTitle: z.string().trim().max(180).optional().nullable(),
   assignedModuleUrl: z.string().trim().max(500).optional().nullable(),
+});
+
+export const setStudentsExemptSchema = z.object({
+  sectionId: z.string().min(1, "Section ID is required."),
+  studentIds: z
+    .array(z.string().min(1).max(64))
+    .min(1, "At least one student must be selected.")
+    .max(500, "Update at most 500 students at a time."),
+  isExempt: z.boolean(),
 });
 
 export const createSectionSchema = z.object({

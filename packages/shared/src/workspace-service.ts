@@ -19,6 +19,7 @@ import {
   type NotifyStudentInput,
   questPayloadSchema,
   reviewSubmissionSchema,
+  setStudentsExemptSchema,
   studentCardCustomizationSchema,
   submitQuestSchema,
   updateSectionSettingsSchema,
@@ -558,6 +559,7 @@ export async function getSectionWorkspaceData(
     finalsTrack: e.finalsTrack,
     assignedModuleTitle: e.assignedModuleTitle,
     assignedModuleUrl: e.assignedModuleUrl,
+    isExempt: e.isExempt ?? false,
   }));
   const leaderboard = computeLeaderboard(
     students.map((s) => ({
@@ -575,6 +577,7 @@ export async function getSectionWorkspaceData(
       firstSubmittedAt: sub.firstSubmittedAt,
       submittedAt: sub.submittedAt,
       stampedAt: sub.stampedAt,
+      exempted: sub.exempted ?? false,
     })),
     quests.length
   );
@@ -624,6 +627,7 @@ export async function getSectionWorkspaceData(
       openlearningUrl: q.openlearningUrl,
       startDate: q.startDate ? q.startDate.toISOString() : null,
       deadline: q.deadline ? q.deadline.toISOString() : null,
+      exemptForMarked: q.exemptForMarked ?? false,
     })),
     students,
     submissions: submissions.map((s) => ({
@@ -644,6 +648,7 @@ export async function getSectionWorkspaceData(
         ? `${s.stampedBy.firstName} ${s.stampedBy.lastName}`
         : null,
       includedInDigest: s.includedInDigest,
+      exempted: s.exempted ?? false,
       quest: s.quest,
       student: s.student,
     })),
@@ -807,6 +812,7 @@ export async function createManagedQuest(
       openlearningUrl,
       startDate,
       deadline,
+      exemptForMarked: parsed.data.exemptForMarked ?? false,
     },
   });
 }
@@ -857,9 +863,17 @@ export async function updateManagedQuest(
       : existing.deadline;
   assertDateOrder(startDate, deadline);
 
+  // Un-exempting a task takes back the Auto Stamps it produced (real stamps stay).
+  if (parsed.data.exemptForMarked === false && existing.exemptForMarked) {
+    await removeAutoStamps({ sectionId: existing.sectionId, questIds: [questId] });
+  }
+
   return prisma.quest.update({
     where: { id: questId },
     data: {
+      ...(parsed.data.exemptForMarked !== undefined && {
+        exemptForMarked: parsed.data.exemptForMarked,
+      }),
       ...(parsed.data.title !== undefined && { title: parsed.data.title }),
       ...(parsed.data.description !== undefined && {
         description: parsed.data.description,
@@ -1001,24 +1015,16 @@ export async function reviewOrStampSubmission(
   const now = new Date();
 
   if (action === "STAMP" && existing) {
-    let fallbackStampId = existing.stampId ?? DEFAULT_STAMP_ID;
-    if (!stampId && !existing.stampId) {
-      const card = quest.questCardId
-        ? await prisma.questCard.findUnique({ where: { id: quest.questCardId } })
-        : await prisma.questCard.findFirst({
-            where: { sectionId: quest.sectionId, isDefault: true },
-          });
-      if (card?.defaultStampId) {
-        fallbackStampId = card.defaultStampId;
-      }
-    }
     const resolvedStampId = stampId
       ? getStampPreset(stampId).id
-      : getStampPreset(fallbackStampId).id;
+      : existing.stampId
+      ? getStampPreset(existing.stampId).id
+      : await resolveDefaultStampId(quest);
     return prisma.submission.update({
       where: { id: existing.id },
       data: {
         status: "STAMPED",
+        exempted: false,
         stampId: resolvedStampId,
         teacherFeedback: teacherFeedback ?? existing.teacherFeedback ?? null,
         firstSubmittedAt: existing.firstSubmittedAt ?? existing.submittedAt ?? now,
@@ -1050,20 +1056,142 @@ export async function reviewOrStampSubmission(
     return prisma.submission.update({
       where: { id: existing.id },
       data: {
-        status: "NOT_STARTED",
-        stampId: null,
-        submissionUrl: null,
-        studentNote: null,
-        firstSubmittedAt: null,
-        submittedAt: null,
-        stampedAt: null,
-        stampedById: null,
-        teacherFeedback: null,
-        includedInDigest: true,
+        ...RESET_SUBMISSION_DATA,
       },
     });
   }
   return null;
+}
+
+/** Field values for a submission returned to "Not Started" (manual reset / auto-stamp undo). */
+const RESET_SUBMISSION_DATA = {
+  status: "NOT_STARTED" as const,
+  exempted: false,
+  stampId: null,
+  submissionUrl: null,
+  studentNote: null,
+  firstSubmittedAt: null,
+  submittedAt: null,
+  stampedAt: null,
+  stampedById: null,
+  teacherFeedback: null,
+  includedInDigest: true,
+};
+
+/** The quest's card default stamp (or the section's default card), else the global default. */
+async function resolveDefaultStampId(quest: {
+  questCardId: string | null;
+  sectionId: string;
+}): Promise<string> {
+  const card = quest.questCardId
+    ? await prisma.questCard.findUnique({ where: { id: quest.questCardId } })
+    : await prisma.questCard.findFirst({
+        where: { sectionId: quest.sectionId, isDefault: true },
+      });
+  return getStampPreset(card?.defaultStampId ?? DEFAULT_STAMP_ID).id;
+}
+
+const EXEMPT_FEEDBACK = "Exempted (System Project track)";
+
+/**
+ * Takes back Auto Stamps (submissions with `exempted: true`) in a section, optionally only
+ * for some students and/or quests. Real submissions are never touched.
+ */
+async function removeAutoStamps(params: {
+  sectionId: string;
+  studentIds?: string[];
+  questIds?: string[];
+}) {
+  const { count } = await prisma.submission.updateMany({
+    where: {
+      exempted: true,
+      quest: { sectionId: params.sectionId },
+      ...(params.studentIds && { studentId: { in: params.studentIds } }),
+      ...(params.questIds && { questId: { in: params.questIds } }),
+    },
+    data: RESET_SUBMISSION_DATA,
+  });
+  return count;
+}
+
+/** Mark / unmark students exempt. Unmarking also removes their Auto Stamps. */
+export async function setStudentsExempt(rawBody: unknown, user: SessionPayload) {
+  const parsed = setStudentsExemptSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw clientError(parsed.error.issues[0]?.message || "Invalid exemption payload.");
+  }
+  const { sectionId, studentIds, isExempt } = parsed.data;
+  await assertSectionAccess(sectionId, user);
+
+  const { count } = await prisma.enrollment.updateMany({
+    where: { sectionId, studentId: { in: studentIds } },
+    data: { isExempt },
+  });
+  const removedStamps = isExempt ? 0 : await removeAutoStamps({ sectionId, studentIds });
+  return { success: true, count, isExempt, removedStamps };
+}
+
+/**
+ * Auto Stamp: every exempt student gets a stamp on every exempt task. Tasks a student
+ * already has stamped are skipped; pending / needs-revision / not-started ones become an
+ * exempt stamp (no link required).
+ */
+export async function autoStampExemptStudents(sectionId: string, user: SessionPayload) {
+  await assertSectionAccess(sectionId, user);
+
+  const [enrollments, quests] = await Promise.all([
+    prisma.enrollment.findMany({
+      where: { sectionId, isExempt: true },
+      select: { studentId: true },
+    }),
+    prisma.quest.findMany({
+      where: { sectionId, exemptForMarked: true },
+      select: { id: true, questCardId: true, sectionId: true },
+    }),
+  ]);
+  if (enrollments.length === 0) throw clientError("No students are marked exempt yet.");
+  if (quests.length === 0) throw clientError("No tasks are set as exempt yet.");
+
+  const studentIds = enrollments.map((e) => e.studentId);
+  const existing = await prisma.submission.findMany({
+    where: { questId: { in: quests.map((q) => q.id) }, studentId: { in: studentIds } },
+    select: { id: true, questId: true, studentId: true, status: true },
+  });
+  const byKey = new Map(existing.map((s) => [`${s.questId}:${s.studentId}`, s]));
+
+  const now = new Date();
+  let stamped = 0;
+  let skipped = 0;
+  for (const quest of quests) {
+    const stampId = await resolveDefaultStampId(quest);
+    const data = {
+      status: "STAMPED" as const,
+      exempted: true,
+      stampId,
+      submissionUrl: null,
+      studentNote: null,
+      teacherFeedback: EXEMPT_FEEDBACK,
+      firstSubmittedAt: null,
+      submittedAt: null,
+      stampedAt: now,
+      stampedById: user.userId,
+      includedInDigest: true,
+    };
+    for (const studentId of studentIds) {
+      const sub = byKey.get(`${quest.id}:${studentId}`);
+      if (sub?.status === "STAMPED") {
+        skipped += 1;
+        continue;
+      }
+      if (sub) {
+        await prisma.submission.update({ where: { id: sub.id }, data });
+      } else {
+        await prisma.submission.create({ data: { questId: quest.id, studentId, ...data } });
+      }
+      stamped += 1;
+    }
+  }
+  return { success: true, stamped, skipped };
 }
 
 /**

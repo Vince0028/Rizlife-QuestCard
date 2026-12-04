@@ -33,6 +33,8 @@ import {
   reorderManagedQuest,
   resetManagedUserPassword,
   reviewOrStampSubmission,
+  setStudentsExempt,
+  autoStampExemptStudents,
   toWorkspaceError,
   triggerManualSectionDigest,
   updateEnrollmentTrack,
@@ -113,6 +115,13 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
     sectionDigest: {
       POST: guard<{ sectionId: string }>(async ({ params, session }) =>
         Response.json(await triggerManualSectionDigest(params.sectionId, session))
+      ),
+    },
+
+    // /api/workspace/sections/[sectionId]/auto-stamp (stamp exempt students on exempt tasks)
+    sectionAutoStamp: {
+      POST: guard<{ sectionId: string }>(async ({ params, session }) =>
+        Response.json(await autoStampExemptStudents(params.sectionId, session))
       ),
     },
 
@@ -291,6 +300,13 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
           await updateEnrollmentTrack({ ...parsed.data, user: session })
         );
       }),
+    },
+
+    // /api/workspace/students/exempt (mark / unmark exempt students)
+    studentsExempt: {
+      POST: guard(async ({ req, session }) =>
+        Response.json(await setStudentsExempt(await readJson(req), session))
+      ),
     },
 
     // /api/workspace/students/template?format=xlsx|csv (defaults to .xlsx)

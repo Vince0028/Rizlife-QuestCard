@@ -25,6 +25,9 @@ import {
   Search,
   Send,
   Settings2,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
   Stamp,
   Trash2,
   Trophy,
@@ -1566,6 +1569,133 @@ export function TeacherWorkspace({
     return true;
   }
 
+  // ---- Exempt students & Auto Stamp -------------------------------------------------
+  const exemptStudentCount = workspace?.students.filter((s) => s.isExempt).length ?? 0;
+  const exemptQuestCount = workspace?.quests.filter((q) => q.exemptForMarked).length ?? 0;
+
+  function requestSetStudentsExempt(isExempt: boolean) {
+    const studentIds = selectedStudentIdsForTrack;
+    if (!selectedSectionId || studentIds.length === 0) return;
+    const run = async () => {
+      const res = await apiFetch(`${apiBase}/students/exempt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sectionId: selectedSectionId, studentIds, isExempt }),
+      });
+      if (!res.ok) {
+        showToast("err", res.data.error || "Failed to update exemption.");
+        return;
+      }
+      const removed = res.data.removedStamps ?? 0;
+      showToast(
+        "ok",
+        isExempt
+          ? `Marked ${res.data.count} student(s) exempt. Use Auto Stamp to stamp their exempt tasks.`
+          : `Unmarked ${res.data.count} student(s).${removed ? ` Removed ${removed} auto-stamp(s).` : ""}`
+      );
+      setSelectedStudentIdsForTrack([]);
+      await loadWorkspace(selectedSectionId);
+    };
+    if (isExempt) {
+      void run();
+      return;
+    }
+    askConfirm({
+      title: "Unmark Exempt Students?",
+      description:
+        "Their Auto Stamps on exempt tasks will be removed (reset to Not Started). Stamps from real submissions are kept.",
+      highlightText: `${studentIds.length} student(s) selected`,
+      confirmLabel: "Unmark Exempt",
+      variant: "warning",
+      onConfirm: run,
+    });
+  }
+
+  function requestToggleQuestExempt(q: WorkspaceQuestItem) {
+    const next = !q.exemptForMarked;
+    const run = async () => {
+      const res = await apiFetch(`${apiBase}/quests/${q.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ exemptForMarked: next }),
+      });
+      if (!res.ok) {
+        showToast("err", res.data.error || "Failed to update task.");
+        return;
+      }
+      showToast(
+        "ok",
+        next
+          ? `Task #${q.taskNumber} is now exempt for marked students.`
+          : `Task #${q.taskNumber} is no longer exempt; its auto-stamps were removed.`
+      );
+      await loadWorkspace(selectedSectionId);
+    };
+    if (next) {
+      void run();
+      return;
+    }
+    askConfirm({
+      title: `Remove Exemption from Task #${q.taskNumber}?`,
+      description:
+        "Exempt students' Auto Stamps on this task will be removed (reset to Not Started). Stamps from real submissions are kept.",
+      highlightText: q.title,
+      confirmLabel: "Remove Exemption",
+      variant: "warning",
+      onConfirm: run,
+    });
+  }
+
+  function requestAutoStamp() {
+    if (!workspace) return;
+    if (exemptStudentCount === 0 || exemptQuestCount === 0) {
+      showToast(
+        "err",
+        exemptStudentCount === 0
+          ? "Mark at least one student exempt first (My Students tab)."
+          : "Set at least one task as exempt first (Manage Tasks tab)."
+      );
+      return;
+    }
+    askConfirm({
+      title: "Auto Stamp Exempt Students?",
+      description:
+        "Every exempt student gets an EXEMPTED stamp on every exempt task. Tasks they already have stamped are skipped. These stamps count toward completion but not toward speed rankings.",
+      highlightText: `${exemptStudentCount} student(s) × ${exemptQuestCount} task(s)`,
+      confirmLabel: "Auto Stamp",
+      variant: "primary",
+      customIcon: <Sparkles className="h-5 w-5" />,
+      onConfirm: async () => {
+        const res = await apiFetch(`${apiBase}/sections/${workspace.section.id}/auto-stamp`, {
+          method: "POST",
+        });
+        if (!res.ok) {
+          showToast("err", res.data.error || "Auto Stamp failed.");
+          return;
+        }
+        showToast(
+          "ok",
+          `Auto-stamped ${res.data.stamped} task(s).${res.data.skipped ? ` ${res.data.skipped} already stamped.` : ""}`
+        );
+        await loadWorkspace(workspace.section.id);
+      },
+    });
+  }
+
+  function renderAutoStampButton() {
+    return (
+      <button
+        type="button"
+        onClick={requestAutoStamp}
+        title={`${exemptStudentCount} exempt student(s), ${exemptQuestCount} exempt task(s)`}
+        className="btn-heritage-ink px-3.5 py-1.5 text-xs"
+      >
+        <Sparkles className="h-3.5 w-3.5" />
+        Auto Stamp Exempted ({exemptStudentCount}×{exemptQuestCount})
+      </button>
+    );
+  }
+
   function requestSaveStudentEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editStudentTarget) return;
@@ -2077,6 +2207,11 @@ export function TeacherWorkspace({
                           Open Student Output
                           <ExternalLink className="h-3.5 w-3.5" />
                         </a>
+                      ) : sub.exempted ? (
+                        <span className="inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-2 py-1 font-mono text-[10px] font-bold uppercase text-[#09592C]">
+                          <ShieldCheck className="h-3 w-3" />
+                          Exempted
+                        </span>
                       ) : (
                         <span className="text-xs italic text-[#5E5246]">
                           No URL attached
@@ -2470,7 +2605,12 @@ export function TeacherWorkspace({
                               onClick={() => openCellModal(st, q)}
                               className={`w-full px-1.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${cellClass}`}
                             >
-                              {status === "STAMPED" ? (
+                              {status === "STAMPED" && sub?.exempted ? (
+                                <span className="inline-flex items-center gap-1" title="Auto-stamped: exempt">
+                                  <ShieldCheck className="h-3 w-3" />
+                                  Exempt
+                                </span>
+                              ) : status === "STAMPED" ? (
                                 <span className="inline-flex items-center gap-1">
                                   <Feather className="h-3 w-3" />
                                   Stamped
@@ -2517,6 +2657,7 @@ export function TeacherWorkspace({
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                 Refresh
               </button>
+              {renderAutoStampButton()}
               <button
                 type="button"
                 onClick={openNewQuestDrawer}
@@ -2571,6 +2712,28 @@ export function TeacherWorkspace({
                     <span className="border border-[#C6B393] bg-[#EFE6D2] px-2.5 py-1 text-[10px] font-bold text-[#5E5246]">
                       {QUEST_CATEGORY_LABELS[q.category]}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => requestToggleQuestExempt(q)}
+                      aria-pressed={Boolean(q.exemptForMarked)}
+                      title={
+                        q.exemptForMarked
+                          ? "Exempt for marked students. Click to remove the exemption."
+                          : "Make this task exempt for students marked Exempt"
+                      }
+                      className={
+                        q.exemptForMarked
+                          ? "inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-2.5 py-1.5 text-xs font-bold text-[#09592C]"
+                          : "btn-heritage-paper px-3 py-1.5 text-xs"
+                      }
+                    >
+                      {q.exemptForMarked ? (
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      ) : (
+                        <ShieldOff className="h-3.5 w-3.5" />
+                      )}
+                      {q.exemptForMarked ? "Exempt: On" : "Exempt: Off"}
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEditQuestDrawer(q)}
@@ -2952,6 +3115,48 @@ export function TeacherWorkspace({
                   Assign Track ({selectedStudentIdsForTrack.length})
                 </button>
               )}
+              {workspace.students.some((s) => s.finalsTrack === "SYSTEM") && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedStudentIdsForTrack(
+                      workspace.students
+                        .filter((s) => s.finalsTrack === "SYSTEM")
+                        .map((s) => s.id)
+                    )
+                  }
+                  title="Select every student on the System Project finals track"
+                  className="btn-heritage-paper px-3 py-1.5 text-xs"
+                >
+                  <Laptop className="h-3.5 w-3.5" />
+                  Select System Project
+                </button>
+              )}
+              {selectedStudentIdsForTrack.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => requestSetStudentsExempt(true)}
+                    className="btn-heritage-paper px-3 py-1.5 text-xs"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Mark Exempt ({selectedStudentIdsForTrack.length})
+                  </button>
+                  {workspace.students.some(
+                    (s) => s.isExempt && selectedStudentIdsForTrack.includes(s.id)
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => requestSetStudentsExempt(false)}
+                      className="btn-heritage-paper px-3 py-1.5 text-xs"
+                    >
+                      <ShieldOff className="h-3.5 w-3.5" />
+                      Unmark Exempt
+                    </button>
+                  )}
+                </>
+              )}
+              {renderAutoStampButton()}
               <button
                 type="button"
                 onClick={() => {
@@ -3068,6 +3273,15 @@ export function TeacherWorkspace({
                         <span className="inline-flex items-center gap-1.5 border border-[#C6B393] bg-[#FAF6EC] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#5E5246]">
                           <Clock className="h-3 w-3 shrink-0" />
                           Pending
+                        </span>
+                      )}
+                      {st.isExempt && (
+                        <span
+                          title="Exempt from tasks set as exempt (Auto Stamp)"
+                          className="mt-1 inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#09592C]"
+                        >
+                          <ShieldCheck className="h-3 w-3 shrink-0" />
+                          Exempt
                         </span>
                       )}
                     </td>
@@ -3404,7 +3618,23 @@ export function TeacherWorkspace({
                         <div className="relative z-10">{cellDrawer.quest.description}</div>
                       </div>
 
-                      {!hasStudentSubmission ? (
+                      {cellDrawer.submission?.exempted ? (
+                        <div className="flex items-center gap-3 border border-[#0E8F47] border-l-4 bg-[#DCFCE7] px-3.5 py-2.5 text-xs text-[#09592C]">
+                          <ShieldCheck className="h-6 w-6 shrink-0" />
+                          <div>
+                            <div className="font-bold">EXEMPTED — Auto Stamp</div>
+                            <p className="mt-0.5 text-[11px] text-[#14532D]/80">
+                              {cellDrawer.student.lastName}, {cellDrawer.student.firstName} is
+                              marked exempt and this task is exempt, so no link is needed.
+                              Stamped {formatDateTime(cellDrawer.submission.stampedAt)}
+                              {cellDrawer.submission.stampedByName
+                                ? ` by ${cellDrawer.submission.stampedByName}`
+                                : ""}
+                              . Unmark the student or the task to remove it.
+                            </p>
+                          </div>
+                        </div>
+                      ) : !hasStudentSubmission ? (
                         <div className="border-l-4 border-[#D4AB50] bg-[#FEF3C7] p-3.5 text-xs text-[#78350F]">
                           <div className="font-bold">Not Submitted Yet</div>
                           <p className="mt-1">

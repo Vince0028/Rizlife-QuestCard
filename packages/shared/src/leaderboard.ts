@@ -21,6 +21,8 @@ export interface LeaderboardSubmissionInput {
   firstSubmittedAt: Date | string | null;
   submittedAt: Date | string | null;
   stampedAt: Date | string | null;
+  /** Auto Stamp for an exempt student: counts as stamped, but has no speed timestamp. */
+  exempted?: boolean;
 }
 
 function toMs(val: Date | string | null | undefined): number | null {
@@ -89,6 +91,7 @@ export function computeLeaderboard(
     let cumulativeTimeMs = 0;
 
     for (const s of stamped) {
+      if (s.exempted) continue;
       const ts =
         toMs(s.firstSubmittedAt) ?? toMs(s.submittedAt) ?? toMs(s.stampedAt);
       if (ts !== null) {

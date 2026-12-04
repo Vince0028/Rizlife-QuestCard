@@ -52,6 +52,8 @@ export interface StudentSubmission {
   teacherFeedback: string | null;
   submittedAt: string | null;
   stampedAt: string | null;
+  /** Auto-stamped because the student is exempt (no link needed). */
+  exempted?: boolean;
 }
 
 export interface QuestCardApiResponse {

@@ -39,6 +39,8 @@ export interface WorkspaceQuestItem {
   openlearningUrl: string | null;
   startDate: string | null;
   deadline: string | null;
+  /** Exempt for students marked `isExempt` (they get an Auto Stamp). */
+  exemptForMarked?: boolean;
 }
 
 export interface WorkspaceStudentItem {
@@ -54,6 +56,8 @@ export interface WorkspaceStudentItem {
   finalsTrack?: FinalsTrackValue;
   assignedModuleTitle?: string | null;
   assignedModuleUrl?: string | null;
+  /** Marked exempt by the teacher (e.g. System Project track). */
+  isExempt?: boolean;
 }
 
 export interface WorkspaceSubmissionItem {
@@ -70,6 +74,8 @@ export interface WorkspaceSubmissionItem {
   stampedAt: string | null;
   stampedByName?: string | null;
   includedInDigest: boolean;
+  /** Stamp created by Auto Stamp for an exempt student (no link). */
+  exempted?: boolean;
   quest: { id: string; taskNumber: number; title: string };
   student: {
     id: string;

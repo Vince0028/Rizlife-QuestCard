@@ -10,6 +10,7 @@ import { prisma } from "../db";
 import { PORTAL_COOKIES, signSessionToken } from "../auth";
 import { createPortalMiddleware } from "../portal-middleware";
 import { createWorkspaceRoutes, type RouteHandler } from "../workspace-routes";
+import { computeLeaderboard } from "../leaderboard";
 import type { PortalKey, SessionPayload } from "../types";
 
 const BASE = "http://localhost:3002/api/workspace";
@@ -217,6 +218,7 @@ export async function runRouteAuthChecks() {
   current = null;
 
   await runStudentScopingChecks();
+  await runExemptionChecks();
   await runPortalMiddlewareChecks();
 }
 
@@ -416,4 +418,100 @@ async function runPortalMiddlewareChecks() {
   assert.ok(passes(await teacherMw(write("/api/auth/login", { origin: "http://localhost:3002" }))), "same-origin POST passes");
   assert.ok(passes(await teacherMw(write("/api/auth/login", {}))), "non-browser POST without Origin passes");
   assert.ok(passes(await teacherMw(new NextRequest("http://localhost:3002/api/cron/digest", { headers: { origin: "https://evil.example" } }))), "GETs are not origin-checked");
+}
+
+/** Exempt students + exempt tasks + Auto Stamp (and undo), incl. authorization. */
+async function runExemptionChecks() {
+  const sec = await prisma.section.create({
+    data: { code: "ROUTEE", name: "Route E", term: "T", teacherId: "rt_teacher_a" },
+  });
+  const mkStudent = (id: string, n: number) =>
+    prisma.user.create({
+      data: {
+        id, firstName: "Ex", lastName: id, role: "STUDENT",
+        studentId: `2099-96000${n}`, email: `${id}@student.apc.edu.ph`,
+      },
+    });
+  const sys = await mkStudent("rt_ex_sys", 1);
+  const mod = await mkStudent("rt_ex_mod", 2);
+  for (const st of [sys, mod]) {
+    await prisma.enrollment.create({ data: { studentId: st.id, sectionId: sec.id } });
+  }
+  const q1 = await prisma.quest.create({
+    data: { sectionId: sec.id, taskNumber: 1, title: "Module 1", description: "Do it." },
+  });
+  const q2 = await prisma.quest.create({
+    data: { sectionId: sec.id, taskNumber: 2, title: "Module 2", description: "Do it." },
+  });
+  // The exempt student already has a real stamp on q2: Auto Stamp must leave it alone.
+  await prisma.submission.create({
+    data: {
+      questId: q2.id, studentId: sys.id, status: "STAMPED",
+      submissionUrl: "https://www.openlearning.com/apc/post/real",
+      submittedAt: new Date(), firstSubmittedAt: new Date(), stampedAt: new Date(),
+    },
+  });
+
+  const markExempt = (isExempt: boolean, studentIds = [sys.id]) =>
+    call(routes.studentsExempt.POST, "/students/exempt", json("POST", { sectionId: sec.id, studentIds, isExempt }));
+  const setQuestExempt = (questId: string, on: boolean) =>
+    call(routes.quest.PATCH, `/quests/${questId}`, json("PATCH", { exemptForMarked: on }), { questId });
+  const autoStamp = () =>
+    call(routes.sectionAutoStamp.POST, `/sections/${sec.id}/auto-stamp`, json("POST"), { sectionId: sec.id });
+  const sub = (questId: string, studentId: string) =>
+    prisma.submission.findUnique({ where: { questId_studentId: { questId, studentId } } });
+
+  // Another teacher can't mark, flag or auto-stamp.
+  current = session("rt_teacher_b", "TEACHER");
+  assert.equal((await markExempt(true)).status, 403, "other teacher can't mark exempt");
+  assert.equal((await setQuestExempt(q1.id, true)).status, 403, "other teacher can't flag a task");
+  assert.equal((await autoStamp()).status, 403, "other teacher can't auto-stamp");
+
+  current = session("rt_teacher_a", "TEACHER");
+  assert.equal((await autoStamp()).status, 400, "auto-stamp needs exempt students and tasks");
+  assert.ok((await markExempt(true)).ok);
+  assert.ok((await setQuestExempt(q1.id, true)).ok);
+  assert.ok((await setQuestExempt(q2.id, true)).ok);
+  const res = (await (await autoStamp()).json()) as { stamped: number; skipped: number };
+  assert.deepEqual(res, { success: true, stamped: 1, skipped: 1 } as unknown as typeof res);
+
+  const auto = await sub(q1.id, sys.id);
+  assert.equal(auto?.status, "STAMPED");
+  assert.equal(auto?.exempted, true, "auto-stamp is flagged exempted");
+  assert.equal(auto?.submissionUrl, null);
+  assert.equal((await sub(q2.id, sys.id))?.exempted, false, "real stamp untouched");
+  assert.equal(await sub(q1.id, mod.id), null, "non-exempt student isn't stamped");
+
+  // Workspace payload carries the flags for the UI.
+  const ws = (await (await call(routes.section.GET, `/sections/${sec.id}`, json("GET"), { sectionId: sec.id })).json()) as {
+    students: { id: string; isExempt?: boolean }[];
+    quests: { id: string; exemptForMarked?: boolean }[];
+  };
+  assert.equal(ws.students.find((s) => s.id === sys.id)?.isExempt, true);
+  assert.equal(ws.quests.find((q) => q.id === q1.id)?.exemptForMarked, true);
+
+  // Un-flagging a task removes only its auto-stamps.
+  assert.ok((await setQuestExempt(q1.id, false)).ok);
+  assert.equal((await sub(q1.id, sys.id))?.status, "NOT_STARTED", "auto-stamp removed with the task flag");
+  assert.equal((await sub(q2.id, sys.id))?.status, "STAMPED", "real stamp survives");
+
+  // Re-stamp, then unmarking the student removes their auto-stamps.
+  assert.ok((await setQuestExempt(q1.id, true)).ok);
+  assert.ok((await autoStamp()).ok);
+  assert.equal((await sub(q1.id, sys.id))?.exempted, true);
+  const unmark = (await (await markExempt(false)).json()) as { removedStamps: number };
+  assert.equal(unmark.removedStamps, 1, "unmarking removes the student's auto-stamps");
+  assert.equal((await sub(q1.id, sys.id))?.status, "NOT_STARTED");
+  assert.equal((await sub(q2.id, sys.id))?.status, "STAMPED", "real stamp survives unmarking");
+  current = null;
+
+  // Leaderboard: an exempt stamp counts toward completion but not toward speed.
+  const t = "2026-01-01T00:00:00.000Z";
+  const [row] = computeLeaderboard(
+    [{ id: "s", studentId: null, firstName: "A", lastName: "B", courseCode: null }],
+    [{ studentId: "s", questId: "q", status: "STAMPED", exempted: true, firstSubmittedAt: null, submittedAt: null, stampedAt: t }],
+    2
+  );
+  assert.equal(row.stampedCount, 1, "exempt stamp counts toward completion");
+  assert.equal(row.achievedAt, null, "exempt stamp has no speed timestamp");
 }
