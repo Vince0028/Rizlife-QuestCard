@@ -35,7 +35,6 @@ import { validateSubmissionUrl } from "@rizlife/shared/validation";
 import {
   formatQuestDeadline,
   getQuestDeadlineState,
-  type DeadlineStateKind,
   type QuestDeadlineState,
 } from "@rizlife/shared/deadline";
 import { QUEST_CATEGORY_LABELS, type SessionPayload } from "@rizlife/shared/types";
@@ -53,8 +52,6 @@ import type {
   ListFilter,
 } from "./student-dashboard-types";
 import { deadlineToneClass, formatShortDate } from "./student-dashboard-format";
-
-const MAX_BANNER_CHIPS = 5;
 
 export function StudentDashboardClient({
   initialUser,
@@ -177,26 +174,6 @@ export function StudentDashboardClient({
     }
     return c;
   }, [data, submissionByQuestId, deadlineByQuestId]);
-
-  /** Tasks for the banner, ordered Overdue → Due today → Due soon, then by task number. */
-  const deadlineAlerts = useMemo(() => {
-    if (!data) return [];
-    const order: Partial<Record<DeadlineStateKind, number>> = {
-      OVERDUE: 0,
-      DUE_TODAY: 1,
-      DUE_SOON: 2,
-    };
-    return data.quests
-      .flatMap((q) => {
-        const state = deadlineByQuestId.get(q.id);
-        return state && order[state.kind] !== undefined ? [{ quest: q, state }] : [];
-      })
-      .sort(
-        (a, b) =>
-          order[a.state.kind]! - order[b.state.kind]! ||
-          a.quest.taskNumber - b.quest.taskNumber
-      );
-  }, [data, deadlineByQuestId]);
 
   const urlInspection = useMemo(() => {
     if (!urlInput.trim()) return null;
@@ -441,18 +418,17 @@ export function StudentDashboardClient({
         </div>
       ) : (
         <div className="space-y-4">
-          {(counts.revision > 0 || deadlineAlerts.length > 0) && (() => {
+          {(counts.revision > 0 ||
+            counts.overdue + counts.dueToday + counts.dueSoon > 0) && (() => {
             const urgent = counts.overdue > 0 || counts.revision > 0;
             const summary = [
               counts.overdue > 0 && `${counts.overdue} overdue`,
               counts.dueToday > 0 && `${counts.dueToday} due today`,
               counts.dueSoon > 0 && `${counts.dueSoon} due soon`,
             ].filter(Boolean);
-            const shown = deadlineAlerts.slice(0, MAX_BANNER_CHIPS);
-            const hidden = deadlineAlerts.length - shown.length;
             return (
               <div
-                className={`space-y-2 border-l-4 px-4 py-2.5 text-xs font-medium ${
+                className={`border-l-4 px-4 py-2.5 text-xs font-medium ${
                   urgent
                     ? "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
                     : "border-[#D97706] bg-[#FEF3C7] text-[#78350F]"
@@ -466,48 +442,6 @@ export function StudentDashboardClient({
                       `${counts.revision} task(s) need revision.`}
                   </span>
                 </div>
-                {shown.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                    {shown.map(({ quest, state }) => (
-                      <button
-                        key={quest.id}
-                        type="button"
-                        onClick={() => openQuestDrawer(quest)}
-                        title={state.detail}
-                        className={`inline-flex max-w-full items-center gap-1 border bg-white px-2 py-1 text-left text-[11px] transition hover:shadow-sm ${
-                          state.kind === "OVERDUE"
-                            ? "border-[#A92B2C] text-[#7F1D1D] hover:bg-[#FFF5F5]"
-                            : "border-[#D97706] text-[#78350F] hover:bg-[#FFFBEB]"
-                        }`}
-                      >
-                        <span className="shrink-0 font-mono font-bold">
-                          #{quest.taskNumber}
-                        </span>
-                        <span className="max-w-[14rem] truncate font-semibold">
-                          {quest.title}
-                        </span>
-                        <span className="shrink-0">· {state.shortDetail}</span>
-                      </button>
-                    ))}
-                    {hidden > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTab("list");
-                          // Land on the group the first hidden task belongs to.
-                          setListFilter(
-                            deadlineAlerts[shown.length].state.kind === "OVERDUE"
-                              ? "OVERDUE"
-                              : "DUE_SOON"
-                          );
-                        }}
-                        className="px-2 py-1 text-[11px] font-bold underline underline-offset-2"
-                      >
-                        +{hidden} more
-                      </button>
-                    )}
-                  </div>
-                )}
               </div>
             );
           })()}
