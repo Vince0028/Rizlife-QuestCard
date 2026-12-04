@@ -418,14 +418,6 @@ export function StudentDashboardClient({
               )}
             </>
           )}
-          <button
-            type="button"
-            onClick={() => void loadQuestCard(sectionId || undefined)}
-            className="btn-heritage-paper px-2.5 py-1 text-xs"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
         </div>
       }
     >
