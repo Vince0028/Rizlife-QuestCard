@@ -446,8 +446,8 @@ export function StudentDashboardClient({
             );
           })()}
 
-          {/* FINALS CAPSTONE TRACK BANNER */}
-          {data.finalsTrack && (
+          {/* FINALS CAPSTONE TRACK BANNER (To-Do List tab only) */}
+          {tab === "list" && data.finalsTrack && (
             <div
               className={`border border-[#C6B393] border-l-4 bg-[#FFFBF3] px-4 py-3.5 shadow-[3px_3px_0_rgba(22,25,44,0.08)] ${
                 data.finalsTrack.track === "UNDECIDED"
