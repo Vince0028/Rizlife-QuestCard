@@ -183,6 +183,7 @@ function buildClient(tx: TxLog | null): AnyRecord {
   const client: AnyRecord = {
     user: createModelDelegate("User", tx),
     section: createModelDelegate("Section", tx),
+    sectionTeacher: createModelDelegate("SectionTeacher", tx),
     enrollment: createModelDelegate("Enrollment", tx),
     questCard: createModelDelegate("QuestCard", tx),
     studentQuestCardCustomization: createModelDelegate("StudentQuestCardCustomization", tx),

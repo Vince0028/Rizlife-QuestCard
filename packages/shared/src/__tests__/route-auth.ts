@@ -171,6 +171,33 @@ export async function runRouteAuthChecks() {
   const listA = (await (await unscoped[0][1]()).json()) as { sections: { id: string }[] };
   assert.ok(listA.sections.some((x) => x.id === secA.id), "admin sees section A");
 
+  // 3b) Co-teachers: the admin adds teacher B to section A -> full access; removing revokes it.
+  const setCoTeachers = (ids: string[]) =>
+    call(routes.section.PATCH, `/sections/${secA.id}`, json("PATCH", { coTeacherIds: ids }), s);
+  current = session("rt_admin", "ADMIN");
+  assert.ok((await setCoTeachers(["rt_teacher_b", "rt_teacher_a"])).ok, "admin sets co-teachers");
+  const coRows = await prisma.sectionTeacher.findMany({ where: { sectionId: secA.id } });
+  assert.deepEqual(
+    coRows.map((r) => r.teacherId),
+    ["rt_teacher_b"],
+    "the primary teacher is never stored as a co-teacher"
+  );
+  current = session("rt_teacher_b", "TEACHER");
+  for (const [name, run] of sectionScoped) {
+    const res = await run();
+    assert.ok(res.ok, `${name} by co-teacher should succeed (got ${res.status}: ${(await res.text()).slice(0, 200)})`);
+  }
+  const listCo = (await (await unscoped[0][1]()).json()) as { sections: { id: string }[] };
+  assert.ok(listCo.sections.some((x) => x.id === secA.id), "co-teacher's section list includes section A");
+  assert.ok(listCo.sections.length >= 2, "co-teacher still sees their own section too");
+  // A teacher can't change the co-teacher list (admin-only field is ignored).
+  await setCoTeachers([]);
+  assert.equal(await prisma.sectionTeacher.count({ where: { sectionId: secA.id } }), 1);
+  current = session("rt_admin", "ADMIN");
+  assert.ok((await setCoTeachers([])).ok, "admin clears co-teachers");
+  current = session("rt_teacher_b", "TEACHER");
+  assert.equal((await sectionScoped[0][1]()).status, 403, "removed co-teacher loses access");
+
   // A digest log from section A can't be read through another section's URL.
   current = session("rt_teacher_b", "TEACHER");
   const secBId = (await prisma.section.findFirst({ where: { code: "ROUTEB" } }))!.id;

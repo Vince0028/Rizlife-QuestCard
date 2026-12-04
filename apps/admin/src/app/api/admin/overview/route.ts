@@ -42,6 +42,13 @@ export async function GET() {
     prisma.section.findMany({
       include: {
         teacher: { select: { id: true, firstName: true, lastName: true, email: true } },
+        coTeachers: {
+          select: {
+            teacherId: true,
+            teacher: { select: { id: true, firstName: true, lastName: true, email: true } },
+          },
+          orderBy: { assignedAt: "asc" },
+        },
         _count: { select: { enrollments: true, quests: true } },
       },
       orderBy: [{ term: "desc" }, { code: "asc" }],

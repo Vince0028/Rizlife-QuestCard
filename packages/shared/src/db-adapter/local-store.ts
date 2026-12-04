@@ -81,6 +81,7 @@ export function createInitialSeedData(): Store {
         teacherId: "usr_teacher_01",
       }),
     ],
+    SectionTeacher: [],
     Enrollment: [
       build("Enrollment", { id: "enr_demo_bsit", studentId: "usr_student_demo", sectionId: "sec_bsit_t2" }),
     ],

@@ -115,6 +115,7 @@ async function remoteFetch(creds: RemoteCreds, table: TableName, action: string,
 const unsupportedRemoteColumns: Record<TableName, Set<string>> = {
   User: new Set(),
   Section: new Set(),
+  SectionTeacher: new Set(),
   Enrollment: new Set(),
   QuestCard: new Set(),
   StudentQuestCardCustomization: new Set(),
@@ -126,6 +127,12 @@ const unsupportedRemoteColumns: Record<TableName, Set<string>> = {
 
 /** Optional new tables that may not exist on Supabase until their SQL migration is run. */
 const unsupportedRemoteTables = new Set<TableName>();
+/** Tables added by a later SQL migration: until it runs, fall back to the local store. */
+const OPTIONAL_REMOTE_TABLES: ReadonlySet<TableName> = new Set<TableName>([
+  "QuestCard",
+  "StudentQuestCardCustomization",
+  "SectionTeacher",
+]);
 
 function isMissingTableError(err: unknown): boolean {
   const msg = (err as Error)?.message ?? "";
@@ -210,7 +217,7 @@ async function fetchTable(creds: RemoteCreds, table: TableName): Promise<AnyReco
       return hydrated;
     } catch (err) {
       if (
-        (table === "QuestCard" || table === "StudentQuestCardCustomization") &&
+        OPTIONAL_REMOTE_TABLES.has(table) &&
         isMissingTableError(err)
       ) {
         unsupportedRemoteTables.add(table);
@@ -276,7 +283,7 @@ export async function remoteInsert(creds: RemoteCreds, table: TableName, record:
       return hydrateRow(table, { ...record, ...(row ?? payload) });
     } catch (err) {
       if (
-        (table === "QuestCard" || table === "StudentQuestCardCustomization") &&
+        OPTIONAL_REMOTE_TABLES.has(table) &&
         isMissingTableError(err)
       ) {
         unsupportedRemoteTables.add(table);
@@ -317,7 +324,7 @@ export async function remotePatch(creds: RemoteCreds, table: TableName, ids: str
       return out;
     } catch (err) {
       if (
-        (table === "QuestCard" || table === "StudentQuestCardCustomization") &&
+        OPTIONAL_REMOTE_TABLES.has(table) &&
         isMissingTableError(err)
       ) {
         unsupportedRemoteTables.add(table);

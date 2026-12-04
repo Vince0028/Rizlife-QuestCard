@@ -212,6 +212,7 @@ export const createSectionSchema = z.object({
   name: z.string().trim().min(2, "Section title is required.").max(120),
   term: z.string().trim().min(2).max(60).optional(),
   teacherId: z.string().trim().optional().nullable(),
+  coTeacherIds: z.array(z.string().trim().min(1).max(64)).max(20, "At most 20 co-teachers.").optional(),
   digestThreshold: z.coerce.number().int().min(1).max(200).optional(),
 });
 
@@ -223,6 +224,7 @@ export const updateSectionSettingsSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   term: z.string().trim().min(2).max(60).optional(),
   teacherId: z.string().trim().optional().nullable(),
+  coTeacherIds: z.array(z.string().trim().min(1).max(64)).max(20, "At most 20 co-teachers.").optional(),
 });
 
 export const createUserAdminSchema = z.object({

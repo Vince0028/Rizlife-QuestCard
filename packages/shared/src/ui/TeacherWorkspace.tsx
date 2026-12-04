@@ -1785,13 +1785,13 @@ export function TeacherWorkspace({
         </div>
       )}
 
-      {/* SECTION SELECTOR HEADER (only shown when switching between multiple sections or inside Admin Override) */}
-      {(sections.length > 1 || !externalTab) && (
+      {/* SECTION SELECTOR HEADER: always shown so teachers see which section they're managing and can switch. */}
+      {(
         <div className="folio-panel px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-[#5E5246]">
-                Section:
+                Section{sections.length > 1 ? ` (${sections.length})` : ""}:
               </span>
               <select
                 value={selectedSectionId}
@@ -1805,6 +1805,28 @@ export function TeacherWorkspace({
                 ))}
               </select>
             </div>
+            {(() => {
+              const current = sections.find((s) => s.id === selectedSectionId);
+              if (!current) return null;
+              const names = [
+                current.teacher
+                  ? `Prof. ${current.teacher.firstName} ${current.teacher.lastName}`
+                  : null,
+                ...(current.coTeachers ?? []).map(
+                  (c) => `Prof. ${c.teacher.firstName} ${c.teacher.lastName}`
+                ),
+              ].filter(Boolean);
+              return (
+                <span className="text-xs text-[#5E5246]">
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-widest">
+                    {names.length > 1 ? "Teachers:" : "Teacher:"}
+                  </span>{" "}
+                  <span className="font-semibold text-[#16192C]">
+                    {names.length > 0 ? names.join(", ") : "Unassigned"}
+                  </span>
+                </span>
+              );
+            })()}
           </div>
 
           {/* Show horizontal bar ONLY when embedded inside Admin's Override tab */}

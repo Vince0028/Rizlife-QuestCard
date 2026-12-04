@@ -131,12 +131,79 @@ function assertDateOrder(start: Date | null, deadline: Date | null) {
 async function getStudentScopeForTeacher(targetId: string, actor: SessionPayload) {
   const enrollments = await prisma.enrollment.findMany({
     where: { studentId: targetId },
-    include: { section: { select: { teacherId: true } } },
+    include: {
+      section: { select: { teacherId: true, coTeachers: { select: { teacherId: true } } } },
+    },
   });
   return {
-    inMySection: enrollments.some((e) => e.section.teacherId === actor.userId),
-    shared: enrollments.some((e) => e.section.teacherId !== actor.userId),
+    inMySection: enrollments.some((e) => isSectionTeacher(e.section, actor.userId)),
+    shared: enrollments.some((e) => !isSectionTeacher(e.section, actor.userId)),
   };
+}
+
+/** Prisma `where` for sections a teacher teaches, as primary or as co-teacher. */
+export function sectionsTaughtByWhere(userId: string) {
+  return {
+    OR: [{ teacherId: userId }, { coTeachers: { some: { teacherId: userId } } }],
+  };
+}
+
+/** True when `userId` is the section's primary teacher or one of its co-teachers. */
+export function isSectionTeacher(
+  section: { teacherId: string | null; coTeachers?: { teacherId: string }[] },
+  userId: string
+) {
+  return (
+    section.teacherId === userId ||
+    (section.coTeachers ?? []).some((c) => c.teacherId === userId)
+  );
+}
+
+const coTeachersInclude = {
+  coTeachers: {
+    select: {
+      teacherId: true,
+      teacher: { select: { id: true, firstName: true, lastName: true, email: true } },
+    },
+    orderBy: { assignedAt: "asc" as const },
+  },
+};
+
+/**
+ * Admin only: replaces a section's co-teacher list. Ids must be active TEACHER/ADMIN
+ * accounts; the primary teacher is dropped from the list (it already has access).
+ */
+async function setSectionCoTeachers(
+  sectionId: string,
+  primaryTeacherId: string | null,
+  coTeacherIds: string[]
+) {
+  const wanted = [...new Set(coTeacherIds.map((id) => id.trim()))].filter(
+    (id) => id && id !== primaryTeacherId
+  );
+  if (wanted.length > 0) {
+    const valid = await prisma.user.findMany({
+      where: { id: { in: wanted }, role: { in: ["TEACHER", "ADMIN"] } },
+      select: { id: true },
+    });
+    if (valid.length !== wanted.length) {
+      throw clientError("Every co-teacher must be an existing teacher account.");
+    }
+  }
+  const existing = await prisma.sectionTeacher.findMany({
+    where: { sectionId },
+    select: { id: true, teacherId: true },
+  });
+  const toRemove = existing.filter((e) => !wanted.includes(e.teacherId)).map((e) => e.id);
+  if (toRemove.length > 0) {
+    await prisma.sectionTeacher.deleteMany({ where: { id: { in: toRemove } } });
+  }
+  const have = new Set(existing.map((e) => e.teacherId));
+  for (const teacherId of wanted) {
+    if (!have.has(teacherId)) {
+      await prisma.sectionTeacher.create({ data: { sectionId, teacherId } });
+    }
+  }
 }
 
 export async function assertSectionAccess(
@@ -149,6 +216,7 @@ export async function assertSectionAccess(
       teacher: {
         select: { id: true, firstName: true, lastName: true, email: true },
       },
+      ...coTeachersInclude,
     },
   });
 
@@ -156,7 +224,7 @@ export async function assertSectionAccess(
     throw Object.assign(new Error("Section not found."), { status: 404 });
   }
 
-  if (user.role !== "ADMIN" && section.teacherId !== user.userId) {
+  if (user.role !== "ADMIN" && !isSectionTeacher(section, user.userId)) {
     throw Object.assign(new Error("Forbidden: You do not manage this section."), {
       status: 403,
     });
@@ -166,13 +234,14 @@ export async function assertSectionAccess(
 }
 
 export async function listManageableSections(user: SessionPayload) {
-  const where = user.role === "ADMIN" ? {} : { teacherId: user.userId };
+  const where = user.role === "ADMIN" ? {} : sectionsTaughtByWhere(user.userId);
   return prisma.section.findMany({
     where,
     include: {
       teacher: {
         select: { id: true, firstName: true, lastName: true, email: true },
       },
+      ...coTeachersInclude,
       _count: {
         select: { enrollments: true, quests: true },
       },
@@ -521,6 +590,11 @@ export async function getSectionWorkspaceData(
         ? `${section.teacher.firstName} ${section.teacher.lastName}`
         : "Unassigned (Assign Teacher)",
       teacherEmail: section.teacher?.email ?? "",
+      coTeachers: section.coTeachers.map((c) => ({
+        id: c.teacher.id,
+        name: `${c.teacher.firstName} ${c.teacher.lastName}`,
+        email: c.teacher.email,
+      })),
       leaderboardVisible: section.leaderboardVisible,
       digestThreshold: section.digestThreshold,
       digestEnabled: section.digestEnabled,
@@ -613,7 +687,7 @@ export async function createManagedSection(
   const digestThreshold =
     parsed.data.digestThreshold ?? settings?.defaultDigestThreshold ?? 20;
 
-  return prisma.section.create({
+  const section = await prisma.section.create({
     data: {
       code: parsed.data.code.toUpperCase(),
       name: parsed.data.name,
@@ -624,6 +698,10 @@ export async function createManagedSection(
       digestEnabled: true,
     },
   });
+  if (user.role === "ADMIN" && parsed.data.coTeacherIds?.length) {
+    await setSectionCoTeachers(section.id, teacherId, parsed.data.coTeacherIds);
+  }
+  return section;
 }
 
 export async function updateManagedSection(
@@ -653,10 +731,22 @@ export async function updateManagedSection(
   if (user.role === "ADMIN" && parsed.data.teacherId !== undefined)
     data.teacherId = parsed.data.teacherId?.trim() || null;
 
-  return prisma.section.update({
+  const updated = await prisma.section.update({
     where: { id: sectionId },
     data,
   });
+
+  if (user.role === "ADMIN") {
+    if (parsed.data.coTeacherIds !== undefined) {
+      await setSectionCoTeachers(sectionId, updated.teacherId, parsed.data.coTeacherIds);
+    } else if (updated.teacherId) {
+      // A co-teacher promoted to primary shouldn't also stay listed as co-teacher.
+      await prisma.sectionTeacher.deleteMany({
+        where: { sectionId, teacherId: updated.teacherId },
+      });
+    }
+  }
+  return updated;
 }
 
 export async function createManagedQuest(
@@ -1666,7 +1756,10 @@ export async function notifyStudentProgress(
     };
   });
 
-  const teacherName = section.teacher
+  // A co-teacher sending a reminder signs it with their own name, not the primary's.
+  const actorIsCoTeacher =
+    actor.role !== "ADMIN" && section.teacherId !== actor.userId;
+  const teacherName = section.teacher && !actorIsCoTeacher
     ? `${section.teacher.firstName} ${section.teacher.lastName}`
     : actor.role === "ADMIN"
     ? `${actor.firstName} ${actor.lastName} (Administrator)`
@@ -1693,7 +1786,7 @@ export async function notifyStudentProgress(
       term: section.term,
     },
     teacherName,
-    teacherEmail: section.teacher?.email ?? actor.email,
+    teacherEmail: actorIsCoTeacher ? actor.email : section.teacher?.email ?? actor.email,
     customNote: input.customNote,
     quests: questItems,
   });

@@ -8,6 +8,11 @@ export interface WorkspaceSectionOption {
   term: string;
   teacherId: string | null;
   teacher?: { firstName: string; lastName: string; email: string } | null;
+  /** Co-teachers (Admin-assigned); the primary teacher is `teacher`. */
+  coTeachers?: {
+    teacherId: string;
+    teacher: { id: string; firstName: string; lastName: string; email: string };
+  }[];
   _count?: { enrollments: number; quests: number };
 }
 
@@ -97,6 +102,7 @@ export interface WorkspacePayload {
     teacherId: string | null;
     teacherName: string;
     teacherEmail: string;
+    coTeachers?: { id: string; name: string; email: string }[];
     leaderboardVisible: boolean;
     digestThreshold: number;
     digestEnabled: boolean;

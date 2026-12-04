@@ -28,6 +28,7 @@ export default async function TeacherDashboardPage({
         term: s.term,
         teacherId: s.teacherId,
         teacher: s.teacher,
+        coTeachers: s.coTeachers,
         _count: s._count,
       }))}
       initialSectionId={params.section ?? null}

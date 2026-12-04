@@ -9,6 +9,7 @@ export type AnyRecord = Record<string, any>;
 export const TABLE_NAMES = [
   "User",
   "Section",
+  "SectionTeacher",
   "Enrollment",
   "QuestCard",
   "StudentQuestCardCustomization",
@@ -101,6 +102,7 @@ export const SCHEMA: Record<TableName, ModelSpec> = {
     unique: [["studentId"], ["email"], ["microsoftOid"]],
     relations: {
       taughtSections: many("Section", "teacherId"),
+      coTaughtSections: many("SectionTeacher", "teacherId"),
       enrollments: many("Enrollment", "studentId"),
       submissions: many("Submission", "studentId"),
       stampedSubmissions: many("Submission", "stampedById"),
@@ -128,10 +130,27 @@ export const SCHEMA: Record<TableName, ModelSpec> = {
     unique: [["code", "term"]],
     relations: {
       teacher: one("User", "teacherId", "SetNull"),
+      coTeachers: many("SectionTeacher", "sectionId"),
       enrollments: many("Enrollment", "sectionId"),
       questCards: many("QuestCard", "sectionId"),
       quests: many("Quest", "sectionId"),
       digestLogs: many("EmailDigestLog", "sectionId"),
+    },
+  },
+  SectionTeacher: {
+    columns: cols({
+      id: "String",
+      sectionId: "String",
+      teacherId: "String",
+      assignedAt: "DateTime",
+    }),
+    defaults: {},
+    nowDefaults: ["assignedAt"],
+    hasUpdatedAt: false,
+    unique: [["sectionId", "teacherId"]],
+    relations: {
+      section: one("Section", "sectionId", "Cascade"),
+      teacher: one("User", "teacherId", "Cascade"),
     },
   },
   Enrollment: {

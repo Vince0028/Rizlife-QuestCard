@@ -70,6 +70,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
   const [secName, setSecName] = useState("");
   const [secTerm, setSecTerm] = useState("Term 2 AY 2026-2027");
   const [secTeacherId, setSecTeacherId] = useState("");
+  const [secCoTeacherIds, setSecCoTeacherIds] = useState<string[]>([]);
   const [showCreateSectionModal, setShowCreateSectionModal] = useState(false);
 
   // Edit User & Edit Section drawers
@@ -87,6 +88,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
   const [editSecName, setEditSecName] = useState("");
   const [editSecTerm, setEditSecTerm] = useState("");
   const [editSecTeacherId, setEditSecTeacherId] = useState("");
+  const [editSecCoTeacherIds, setEditSecCoTeacherIds] = useState<string[]>([]);
   const [editSecThreshold, setEditSecThreshold] = useState(20);
 
   // Centralized confirmation popup
@@ -355,6 +357,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
         name: secName,
         term: secTerm,
         teacherId: secTeacherId || null,
+        coTeacherIds: secCoTeacherIds.filter((id) => id !== secTeacherId),
       }),
     });
     const json = res.data;
@@ -365,6 +368,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
     showToast("ok", `Section ${json.section.code} created.`);
     setSecCode("");
     setSecName("");
+    setSecCoTeacherIds([]);
     setShowCreateSectionModal(false);
     await loadOverview();
   }
@@ -391,6 +395,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
     setEditSecName(sec.name);
     setEditSecTerm(sec.term);
     setEditSecTeacherId(sec.teacherId ?? "");
+    setEditSecCoTeacherIds((sec.coTeachers ?? []).map((c) => c.teacherId));
     setEditSecThreshold(sec.digestThreshold);
   }
 
@@ -412,6 +417,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
             name: editSecName,
             term: editSecTerm,
             teacherId: editSecTeacherId || null,
+            coTeacherIds: editSecCoTeacherIds.filter((id) => id !== editSecTeacherId),
             digestThreshold: Number(editSecThreshold),
           }),
         });
@@ -847,7 +853,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                       </span>
                       <span className="font-bold text-[#16192C]">{sec.name}</span>
                       <span className="text-xs text-[#5E5246]">({sec.term})</span>
-                      {!sec.teacherId && (
+                      {!sec.teacherId && !(sec.coTeachers?.length) && (
                         <span className="border border-[#D4AB50] bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#78350F]">
                           NEEDS TEACHER
                         </span>
@@ -865,6 +871,14 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                       {sec.teacher
                         ? `Prof. ${sec.teacher.firstName} ${sec.teacher.lastName}`
                         : "Unassigned"}
+                      {(sec.coTeachers?.length ?? 0) > 0 && (
+                        <span className="block font-normal text-[#5E5246]">
+                          Co-teachers:{" "}
+                          {sec.coTeachers!
+                            .map((c) => `Prof. ${c.teacher.firstName} ${c.teacher.lastName}`)
+                            .join(", ")}
+                        </span>
+                      )}
                     </span>
                     <button
                       type="button"
@@ -1027,7 +1041,7 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                           : "font-bold text-[#8A6923]"
                           }`}
                       >
-                        {sec.teacherId ? "Has teacher" : "Unassigned"}
+                        {sec.teacherId ? "Joins as co-teacher" : "Unassigned"}
                       </span>
                     </label>
                   );
@@ -1095,6 +1109,12 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
               ))}
             </select>
           </div>
+          <CoTeacherPicker
+            teachers={teachersList}
+            primaryTeacherId={secTeacherId}
+            selected={secCoTeacherIds}
+            onChange={setSecCoTeacherIds}
+          />
           <button
             type="submit"
             className="btn-heritage-primary w-full py-2.5 text-xs"
@@ -1290,6 +1310,12 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
                 ))}
               </select>
             </div>
+            <CoTeacherPicker
+              teachers={teachersList}
+              primaryTeacherId={editSecTeacherId}
+              selected={editSecCoTeacherIds}
+              onChange={setEditSecCoTeacherIds}
+            />
             <div>
               <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
                 Email Summary Batch Threshold
@@ -1338,5 +1364,59 @@ export function AdminDashboardClient({ user }: { user: SessionPayload }) {
         variant={confirmState?.variant || "primary"}
       />
     </VintageShell>
+  );
+}
+
+/** Checkbox list of extra teachers for a section (the primary teacher is excluded). */
+function CoTeacherPicker({
+  teachers,
+  primaryTeacherId,
+  selected,
+  onChange,
+}: {
+  teachers: AdminUserRow[];
+  primaryTeacherId: string;
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const options = teachers.filter((t) => t.id !== primaryTeacherId);
+  return (
+    <div className="folio-tonal p-2.5">
+      <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+        Co-Teachers (Optional)
+      </div>
+      {options.length === 0 ? (
+        <p className="text-[11px] text-[#5E5246]">No other teacher accounts yet.</p>
+      ) : (
+        <div className="max-h-32 space-y-1 overflow-y-auto">
+          {options.map((t) => {
+            const checked = selected.includes(t.id);
+            return (
+              <label
+                key={t.id}
+                className="flex cursor-pointer items-center gap-1.5 border border-[#D3C3A7] bg-white px-2 py-1 text-[11px] font-semibold text-[#16192C]"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() =>
+                    onChange(
+                      checked ? selected.filter((id) => id !== t.id) : [...selected, t.id]
+                    )
+                  }
+                  className="accent-[#0E8F47]"
+                />
+                {t.lastName}, {t.firstName}
+                <span className="font-normal text-[#5E5246]">({t.email})</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+      <p className="mt-1.5 text-[10px] text-[#5E5246]">
+        Co-teachers get the same access as the primary teacher. Email summaries go to the
+        primary teacher.
+      </p>
+    </div>
   );
 }

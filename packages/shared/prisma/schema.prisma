@@ -60,6 +60,7 @@ model User {
   updatedAt          DateTime @updatedAt
 
   taughtSections          Section[]                       @relation("TeacherSections")
+  coTaughtSections        SectionTeacher[]
   enrollments             Enrollment[]
   submissions             Submission[]                    @relation("StudentSubmissions")
   stampedSubmissions      Submission[]                    @relation("StampedByUser")
@@ -83,12 +84,28 @@ model Section {
   updatedAt          DateTime  @updatedAt
 
   teacher     User?            @relation("TeacherSections", fields: [teacherId], references: [id], onDelete: SetNull)
+  coTeachers  SectionTeacher[]
   enrollments Enrollment[]
   questCards  QuestCard[]
   quests      Quest[]
   digestLogs  EmailDigestLog[]
 
   @@unique([code, term])
+  @@index([teacherId])
+}
+
+/// Co-teachers: extra teachers with full access to a section. The primary teacher stays
+/// in Section.teacherId (digest recipient) and is never also listed here.
+model SectionTeacher {
+  id         String   @id @default(cuid())
+  sectionId  String
+  teacherId  String
+  assignedAt DateTime @default(now())
+
+  section Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  teacher User    @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@unique([sectionId, teacherId])
   @@index([teacherId])
 }
 

@@ -188,10 +188,22 @@ export async function createUserAsAdmin(rawBody: unknown) {
   const issued = await issueTemporaryPassword(user.id);
 
   if (data.role === "TEACHER" && data.assignSectionIds && data.assignSectionIds.length > 0) {
-    await prisma.section.updateMany({
+    // Unassigned sections get the new teacher as primary; sections that already have a
+    // teacher get them as a co-teacher (the existing teacher keeps access).
+    const sections = await prisma.section.findMany({
       where: { id: { in: data.assignSectionIds } },
-      data: { teacherId: user.id },
+      select: { id: true, teacherId: true },
     });
+    const unassigned = sections.filter((s) => !s.teacherId).map((s) => s.id);
+    if (unassigned.length > 0) {
+      await prisma.section.updateMany({
+        where: { id: { in: unassigned } },
+        data: { teacherId: user.id },
+      });
+    }
+    for (const s of sections.filter((s) => s.teacherId)) {
+      await prisma.sectionTeacher.create({ data: { sectionId: s.id, teacherId: user.id } });
+    }
   }
 
   return {

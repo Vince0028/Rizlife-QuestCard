@@ -69,6 +69,15 @@ CREATE TABLE IF NOT EXISTS "Section" (
     CONSTRAINT "Section_pkey" PRIMARY KEY ("id")
 );
 
+-- Co-teachers (Section."teacherId" stays the primary teacher)
+CREATE TABLE IF NOT EXISTS "SectionTeacher" (
+    "id" TEXT NOT NULL,
+    "sectionId" TEXT NOT NULL,
+    "teacherId" TEXT NOT NULL,
+    "assignedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "SectionTeacher_pkey" PRIMARY KEY ("id")
+);
+
 CREATE TABLE IF NOT EXISTS "Enrollment" (
     "id" TEXT NOT NULL,
     "studentId" TEXT NOT NULL,
@@ -153,6 +162,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "User_email_key" ON "User"("email");
 CREATE UNIQUE INDEX IF NOT EXISTS "User_microsoftOid_key" ON "User"("microsoftOid");
 CREATE INDEX IF NOT EXISTS "Section_teacherId_idx" ON "Section"("teacherId");
 CREATE UNIQUE INDEX IF NOT EXISTS "Section_code_term_key" ON "Section"("code", "term");
+CREATE UNIQUE INDEX IF NOT EXISTS "SectionTeacher_sectionId_teacherId_key" ON "SectionTeacher"("sectionId", "teacherId");
+CREATE INDEX IF NOT EXISTS "SectionTeacher_teacherId_idx" ON "SectionTeacher"("teacherId");
 CREATE INDEX IF NOT EXISTS "Enrollment_sectionId_idx" ON "Enrollment"("sectionId");
 CREATE UNIQUE INDEX IF NOT EXISTS "Enrollment_studentId_sectionId_key" ON "Enrollment"("studentId", "sectionId");
 CREATE INDEX IF NOT EXISTS "Quest_sectionId_idx" ON "Quest"("sectionId");
@@ -166,6 +177,16 @@ CREATE INDEX IF NOT EXISTS "EmailDigestLog_sectionId_sentAt_idx" ON "EmailDigest
 DO $$ BEGIN
   ALTER TABLE "Section" ADD CONSTRAINT "Section_teacherId_fkey"
     FOREIGN KEY ("teacherId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE "SectionTeacher" ADD CONSTRAINT "SectionTeacher_sectionId_fkey"
+    FOREIGN KEY ("sectionId") REFERENCES "Section"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE "SectionTeacher" ADD CONSTRAINT "SectionTeacher_teacherId_fkey"
+    FOREIGN KEY ("teacherId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
@@ -361,6 +382,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO postgres, servi
 
 ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Section" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "SectionTeacher" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Enrollment" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Quest" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Submission" ENABLE ROW LEVEL SECURITY;
