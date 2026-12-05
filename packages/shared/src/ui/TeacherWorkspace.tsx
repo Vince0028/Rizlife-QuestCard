@@ -224,6 +224,7 @@ export function TeacherWorkspace({
   const [qStart, setQStart] = useState("");
   const [qDeadline, setQDeadline] = useState("");
   const [qBusy, setQBusy] = useState(false);
+  const [qFormError, setQFormError] = useState<string | null>(null);
 
   const [digestThresholdInput, setDigestThresholdInput] = useState(20);
   const [digestEnabledInput, setDigestEnabledInput] = useState(true);
@@ -1192,6 +1193,7 @@ export function TeacherWorkspace({
     setQUrl("");
     setQStart("");
     setQDeadline("");
+    setQFormError(null);
     setQuestDrawerOpen(true);
   }
 
@@ -1203,17 +1205,19 @@ export function TeacherWorkspace({
     setQUrl(q.openlearningUrl || "");
     setQStart(toDatetimeLocal(q.startDate));
     setQDeadline(toDatetimeLocal(q.deadline));
+    setQFormError(null);
     setQuestDrawerOpen(true);
   }
 
   function handleSaveQuest(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedSectionId) return;
+    setQFormError(null);
     if (editingQuestId) {
       askConfirm({
         title: "Save Changes to Quest Task?",
         description:
-          "Students in this section will immediately see the updated task title, instructions, and deadlines on their Quest Card.",
+          "Students in this section will immediately see the updated task title, instructions, reference link, and deadlines on their Quest Card.",
         highlightText: qTitle,
         confirmLabel: "Save Task Changes",
         variant: "primary",
@@ -1229,11 +1233,13 @@ export function TeacherWorkspace({
   async function executeSaveQuest() {
     if (!selectedSectionId) return;
     setQBusy(true);
+    setQFormError(null);
     try {
       const endpoint = editingQuestId
         ? `${apiBase}/quests/${editingQuestId}`
         : `${apiBase}/quests`;
       const method = editingQuestId ? "PATCH" : "POST";
+      const trimmedUrl = qUrl.trim();
       const res = await apiFetch(endpoint, {
         method,
         headers: { "Content-Type": "application/json" },
@@ -1242,14 +1248,16 @@ export function TeacherWorkspace({
           title: qTitle,
           category: qCategory,
           description: qDesc,
-          openlearningUrl: qUrl || null,
+          openlearningUrl: trimmedUrl || null,
           startDate: qStart ? new Date(qStart).toISOString() : null,
           deadline: qDeadline ? new Date(qDeadline).toISOString() : null,
         }),
       });
       const data = res.data;
       if (!res.ok) {
-        showToast("err", data.error || "Failed to save quest.");
+        const errMsg = data.error || "Failed to save quest.";
+        setQFormError(errMsg);
+        showToast("err", errMsg);
         return;
       }
       setQuestDrawerOpen(false);
@@ -3826,17 +3834,41 @@ export function TeacherWorkspace({
               </div>
 
               <div>
-                <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
-                  OpenLearning Reference URL (Optional)
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#5E5246]">
+                    OpenLearning Reference URL (Optional)
+                  </label>
+                  {qUrl.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQUrl("");
+                        setQFormError(null);
+                      }}
+                      className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#A92B2C] hover:underline cursor-pointer"
+                    >
+                      Clear URL
+                    </button>
+                  )}
+                </div>
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={qUrl}
-                  onChange={(e) => setQUrl(e.target.value)}
+                  onChange={(e) => {
+                    setQUrl(e.target.value);
+                    if (qFormError) setQFormError(null);
+                  }}
                   placeholder="https://www.openlearning.com/apc/courses/rizlife/..."
                   className="folio-input w-full px-3 py-2 text-xs"
                 />
               </div>
+
+              {qFormError && (
+                <div className="border-l-4 border-[#A92B2C] bg-[#FEE2E2] px-3 py-2 text-xs font-semibold text-[#7F1D1D]">
+                  {qFormError}
+                </div>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>

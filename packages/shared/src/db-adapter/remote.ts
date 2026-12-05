@@ -36,8 +36,8 @@ function getSupabaseRestCredentials(): RemoteCreds | null {
   return { url: url.replace(/\/$/, ""), key };
 }
 
-const SYNC_TTL_MS = 5_000;
-const STALE_TTL_MS = 30_000;
+const SYNC_TTL_MS = 2_000;
+const STALE_TTL_MS = 5_000;
 const RETRY_AFTER_FAILURE_MS = IS_PRODUCTION ? 0 : 15_000;
 const MIRROR_WRITE_INTERVAL_MS = 30_000;
 const PAGE_SIZE = 1000;

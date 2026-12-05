@@ -754,6 +754,27 @@ export async function updateManagedSection(
   return updated;
 }
 
+function normalizeOptionalReferenceUrl(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() || "";
+  if (!trimmed) return null;
+  // Auto-prepend https:// when a teacher pastes a bare domain like www.openlearning.com/...
+  const withScheme =
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || !trimmed.includes(".")
+      ? trimmed
+      : `https://${trimmed}`;
+  const check = validateSubmissionUrl(withScheme);
+  if (!check.valid) {
+    throw Object.assign(
+      new Error(
+        check.error ||
+          "Reference URL must be a valid http:// or https:// link (e.g. https://www.openlearning.com/...)."
+      ),
+      { status: 400 }
+    );
+  }
+  return check.normalizedUrl;
+}
+
 export async function createManagedQuest(
   rawBody: unknown,
   user: SessionPayload
@@ -768,14 +789,7 @@ export async function createManagedQuest(
 
   await assertSectionAccess(parsed.data.sectionId, user);
 
-  let openlearningUrl = parsed.data.openlearningUrl?.trim() || null;
-  if (openlearningUrl) {
-    const check = validateSubmissionUrl(openlearningUrl);
-    if (!check.valid) {
-      throw Object.assign(new Error(check.error || "Invalid URL"), { status: 400 });
-    }
-    openlearningUrl = check.normalizedUrl;
-  }
+  const openlearningUrl = normalizeOptionalReferenceUrl(parsed.data.openlearningUrl);
 
   const maxQuest = await prisma.quest.findFirst({
     where: { sectionId: parsed.data.sectionId },
@@ -839,19 +853,10 @@ export async function updateManagedQuest(
     );
   }
 
-  let openlearningUrl = existing.openlearningUrl;
-  if (parsed.data.openlearningUrl !== undefined) {
-    const trimmed = parsed.data.openlearningUrl?.trim() || null;
-    if (trimmed) {
-      const check = validateSubmissionUrl(trimmed);
-      if (!check.valid) {
-        throw Object.assign(new Error(check.error || "Invalid URL"), { status: 400 });
-      }
-      openlearningUrl = check.normalizedUrl;
-    } else {
-      openlearningUrl = null;
-    }
-  }
+  const openlearningUrl =
+    parsed.data.openlearningUrl !== undefined
+      ? normalizeOptionalReferenceUrl(parsed.data.openlearningUrl)
+      : existing.openlearningUrl;
 
   const startDate =
     parsed.data.startDate !== undefined
