@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePasswordChanged } from "@rizlife/shared/portal-auth";
-import { prisma } from "@rizlife/shared/db";
+import { prisma, refreshDatabaseSnapshot } from "@rizlife/shared/db";
 import {
   computeLeaderboard,
   toStudentLeaderboardEntry,
@@ -22,6 +22,10 @@ export async function GET(req: NextRequest) {
   }
   const passwordGate = requirePasswordChanged(session);
   if (passwordGate) return passwordGate;
+
+  if (req.nextUrl.searchParams.get("fresh") === "1") {
+    await refreshDatabaseSnapshot();
+  }
 
   const enrollments = await prisma.enrollment.findMany({
     where: { studentId: session.userId },

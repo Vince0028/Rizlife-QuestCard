@@ -1,5 +1,5 @@
 import { PrismaClient } from "@prisma/client";
-import { createSupabasePrismaClient } from "./supabase-adapter";
+import { createSupabasePrismaClient, refreshRemoteContext } from "./supabase-adapter";
 
 const globalForPrisma = globalThis as unknown as {
   rizlifePrismaV4: PrismaClient | undefined;
@@ -19,4 +19,14 @@ export const prisma: PrismaClient =
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.rizlifePrismaV4 = prisma;
+}
+
+/**
+ * Forces a fresh pull from Supabase when using the PostgREST adapter (e.g. when
+ * a student explicitly refreshes or opens their Quest Card after a teacher edit
+ * on a separate portal process). No-op when talking directly to Postgres via DATABASE_URL.
+ */
+export async function refreshDatabaseSnapshot(): Promise<void> {
+  if (process.env.DATABASE_URL?.trim()) return;
+  await refreshRemoteContext(true);
 }

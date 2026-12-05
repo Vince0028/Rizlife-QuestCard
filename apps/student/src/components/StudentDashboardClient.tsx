@@ -70,7 +70,11 @@ export function StudentDashboardClient({
     return () => window.clearInterval(id);
   }, []);
 
-  const [selectedQuest, setSelectedQuest] = useState<StudentQuest | null>(null);
+  const [selectedQuestId, setSelectedQuestId] = useState<string | null>(null);
+  const selectedQuest = useMemo(
+    () => (selectedQuestId ? data?.quests.find((q) => q.id === selectedQuestId) ?? null : null),
+    [data, selectedQuestId]
+  );
   const [urlInput, setUrlInput] = useState("");
   const [noteInput, setNoteInput] = useState("");
   const [submitBusy, setSubmitBusy] = useState(false);
@@ -98,12 +102,17 @@ export function StudentDashboardClient({
   } | null>(null);
 
   const loadQuestCard = useCallback(
-    async (targetSectionId?: string, targetQuestCardId?: string) => {
+    async (
+      targetSectionId?: string,
+      targetQuestCardId?: string,
+      fresh = true
+    ) => {
       setLoading(true);
       try {
         const params = new URLSearchParams();
         if (targetSectionId) params.set("sectionId", targetSectionId);
         if (targetQuestCardId) params.set("questCardId", targetQuestCardId);
+        if (fresh) params.set("fresh", "1");
         const qs = params.toString() ? `?${params.toString()}` : "";
         const res = await apiFetch(`/api/questcard${qs}`);
         if (res.ok) {
@@ -240,7 +249,7 @@ export function StudentDashboardClient({
 
   function openQuestDrawer(q: StudentQuest) {
     const sub = submissionByQuestId.get(q.id);
-    setSelectedQuest(q);
+    setSelectedQuestId(q.id);
     setUrlInput(sub?.submissionUrl || "");
     setNoteInput(sub?.studentNote || "");
     setSubmitFeedback(null);
@@ -765,6 +774,17 @@ export function StudentDashboardClient({
                                 <Calendar className="h-3 w-3" />
                                 {deadlineState?.detail ?? "No deadline"}
                               </span>
+                              {q.openlearningUrl && (
+                                <a
+                                  href={q.openlearningUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 font-semibold text-[#0E8F47] hover:underline"
+                                >
+                                  OpenLearning Guide
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-2.5">
@@ -875,7 +895,7 @@ export function StudentDashboardClient({
       {/* QUEST SUBMISSION SLIDE-OVER DRAWER */}
       <ModalDrawer
         open={Boolean(selectedQuest)}
-        onClose={() => setSelectedQuest(null)}
+        onClose={() => setSelectedQuestId(null)}
         subtitle={
           selectedQuest
             ? `Task #${selectedQuest.taskNumber} • ${
