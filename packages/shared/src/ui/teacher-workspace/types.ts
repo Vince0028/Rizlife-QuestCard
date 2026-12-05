@@ -52,6 +52,7 @@ export interface WorkspaceStudentItem {
   email: string;
   courseCode: string | null;
   mustChangePassword: boolean;
+  tempPasswordSentAt?: string | null;
   isActive: boolean;
   finalsTrack?: FinalsTrackValue;
   assignedModuleTitle?: string | null;

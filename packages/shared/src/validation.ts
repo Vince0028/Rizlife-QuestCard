@@ -279,3 +279,14 @@ export const notifyStudentSchema = z.object({
 
 export type NotifyStudentInput = z.infer<typeof notifyStudentSchema>;
 
+export const sendTempPasswordsSchema = z.object({
+  sectionId: z.string().trim().min(1, "Section ID is required."),
+  studentIds: z
+    .array(z.string().trim().min(1))
+    .min(1, "Select at least one student to email.")
+    .max(200, "You can email up to 200 students per batch."),
+  forceResend: z.boolean().optional().default(false),
+});
+
+export type SendTempPasswordsInput = z.infer<typeof sendTempPasswordsSchema>;
+

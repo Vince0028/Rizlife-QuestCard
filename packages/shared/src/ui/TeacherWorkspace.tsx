@@ -255,8 +255,28 @@ export function TeacherWorkspace({
     updatedCount?: number;
     skippedCount: number;
     errors: { rowNumber: number; message: string }[];
+    importedStudentIds?: string[];
   } | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+
+  // Batch / individual Temporary Password email dispatch via Brevo
+  const [tempPwEmailBusy, setTempPwEmailBusy] = useState(false);
+  const [tempPwStatusByStudentId, setTempPwStatusByStudentId] = useState<
+    Record<
+      string,
+      {
+        status: "SENDING" | "SENT" | "SKIPPED" | "FAILED";
+        error?: string;
+        sentAt?: string | null;
+      }
+    >
+  >({});
+  const [tempPwDispatchSummary, setTempPwDispatchSummary] = useState<{
+    total: number;
+    sentCount: number;
+    skippedCount: number;
+    failedCount: number;
+  } | null>(null);
 
 
   const [showEditSection, setShowEditSection] = useState(false);
@@ -1499,6 +1519,12 @@ export function TeacherWorkspace({
       }
       setImportReport(data as NonNullable<typeof importReport>);
       setImportFile(null);
+      const importedIds = Array.isArray(data.importedStudentIds)
+        ? (data.importedStudentIds as string[])
+        : [];
+      if (importedIds.length > 0) {
+        setSelectedStudentIdsForTrack(importedIds);
+      }
       const created = (data.credentials ?? []) as {
         email: string;
         lastName: string;
@@ -1518,12 +1544,140 @@ export function TeacherWorkspace({
       }
       showToast(
         "ok",
-          `Imported ${data.createdCount} new + ${data.enrolledExistingCount} existing students${data.updatedCount ? ` (${data.updatedCount} updated)` : ""
-          }.`
+        `Imported ${data.createdCount} new + ${data.enrolledExistingCount} existing students${
+          data.updatedCount ? ` (${data.updatedCount} updated)` : ""
+        }. Review the roster and click "Email Temp Passwords" when ready.`
       );
       await loadWorkspace(selectedSectionId);
     } finally {
       setImportBusy(false);
+    }
+  }
+
+  function requestSendTempPasswords(targetIds: string[], forceResend = false) {
+    if (!selectedSectionId || !workspace || targetIds.length === 0) return;
+    const targets = workspace.students.filter((s) => targetIds.includes(s.id));
+    if (targets.length === 0) return;
+    const single = targets.length === 1 ? targets[0] : null;
+    const alreadyEmailedCount = targets.filter((s) => Boolean(s.tempPasswordSentAt)).length;
+
+    askConfirm({
+      title: single
+        ? `${forceResend ? "Resend" : "Email"} Temporary Password to ${single.firstName} ${single.lastName}?`
+        : `Email Temporary Passwords to ${targets.length} Student${targets.length === 1 ? "" : "s"}?`,
+      description: single
+        ? `Generates a new secure temporary password for ${single.firstName} ${single.lastName} and emails it via Brevo to ${single.email} (valid for 7 days).`
+        : `Generates a unique, secure temporary password for each targeted student and emails them via Brevo using their First Name and APC Email.${
+            !forceResend && alreadyEmailedCount > 0
+              ? ` ${alreadyEmailedCount} student${alreadyEmailedCount === 1 ? "" : "s"} already emailed will be skipped to prevent duplicate sends.`
+              : ""
+          }`,
+      highlightText: single
+        ? `${single.firstName} ${single.lastName} • ${single.email}`
+        : `${workspace.section.code} • ${targets.length} student${targets.length === 1 ? "" : "s"} selected`,
+      confirmLabel: single
+        ? forceResend
+          ? "Resend Temporary Password"
+          : "Email Temporary Password"
+        : `Send ${targets.length} Email${targets.length === 1 ? "" : "s"}`,
+      variant: "primary",
+      onConfirm: async () => {
+        await executeSendTempPasswords(targetIds, forceResend);
+      },
+    });
+  }
+
+  async function executeSendTempPasswords(targetIds: string[], forceResend = false) {
+    if (!selectedSectionId || targetIds.length === 0) return;
+    setTempPwEmailBusy(true);
+    setTempPwDispatchSummary(null);
+    setTempPwStatusByStudentId((prev) => {
+      const next = { ...prev };
+      for (const id of targetIds) {
+        next[id] = { status: "SENDING" };
+      }
+      return next;
+    });
+
+    try {
+      const res = await apiFetch(`${apiBase}/students/send-temp-passwords`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sectionId: selectedSectionId,
+          studentIds: targetIds,
+          forceResend,
+        }),
+      });
+      const json = res.data as {
+        error?: string;
+        total?: number;
+        sentCount?: number;
+        skippedCount?: number;
+        failedCount?: number;
+        results?: {
+          studentId: string;
+          status: "SENT" | "SKIPPED" | "FAILED";
+          sentAt?: string | null;
+          error?: string;
+        }[];
+      };
+
+      if (!res.ok) {
+        const errMsg = json.error || "Failed to dispatch temporary password emails.";
+        setTempPwStatusByStudentId((prev) => {
+          const next = { ...prev };
+          for (const id of targetIds) {
+            next[id] = { status: "FAILED", error: errMsg };
+          }
+          return next;
+        });
+        showToast("err", errMsg);
+        return;
+      }
+
+      const rowResults = json.results ?? [];
+      setTempPwStatusByStudentId((prev) => {
+        const next = { ...prev };
+        for (const r of rowResults) {
+          next[r.studentId] = {
+            status: r.status,
+            sentAt: r.sentAt,
+            error: r.error,
+          };
+        }
+        return next;
+      });
+
+      const sentCount = json.sentCount ?? 0;
+      const skippedCount = json.skippedCount ?? 0;
+      const failedCount = json.failedCount ?? 0;
+      setTempPwDispatchSummary({
+        total: json.total ?? rowResults.length,
+        sentCount,
+        skippedCount,
+        failedCount,
+      });
+
+      if (failedCount > 0 && sentCount === 0) {
+        showToast(
+          "err",
+          `Temporary password emails failed (${failedCount} failed${
+            skippedCount ? `, ${skippedCount} skipped` : ""
+          }). Hover over a student's status badge for details.`
+        );
+      } else {
+        showToast(
+          "ok",
+          `Temporary password emails complete: ${sentCount} sent${
+            skippedCount ? `, ${skippedCount} skipped` : ""
+          }${failedCount ? `, ${failedCount} failed` : ""}.`
+        );
+      }
+
+      await loadWorkspace(selectedSectionId);
+    } finally {
+      setTempPwEmailBusy(false);
     }
   }
 
@@ -3082,12 +3236,23 @@ export function TeacherWorkspace({
       {/* TAB 7: MY STUDENTS */}
       {workspace && activeTab === "roster" && (
         <div className="folio-panel p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* ROW 1: Section Title & Roster Management */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2D6C0] pb-3">
             <div className="flex items-center gap-2.5">
               <QuillInkwellWatermark className="h-9 w-9" />
-              <h3 className="font-display text-lg font-bold text-[#16192C]">
-                Enrolled Students in {workspace.section.code}
-              </h3>
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#16192C]">
+                  Enrolled Students in {workspace.section.code}
+                </h3>
+                <p className="font-mono text-[10px] uppercase tracking-wider text-[#5E5246]">
+                  {workspace.students.length} enrolled{" "}
+                  {selectedStudentIdsForTrack.length > 0 && (
+                    <span className="text-[#8A6923] font-bold">
+                      • {selectedStudentIdsForTrack.length} selected
+                    </span>
+                  )}
+                </p>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -3098,73 +3263,6 @@ export function TeacherWorkspace({
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                 Refresh
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedStudentIdsForTrack(
-                    selectedStudentIdsForTrack.length === workspace.students.length
-                      ? []
-                      : workspace.students.map((s) => s.id)
-                  );
-                }}
-                className="btn-heritage-paper px-3 py-1.5 text-xs"
-              >
-                {selectedStudentIdsForTrack.length === workspace.students.length
-                  ? "Deselect All"
-                  : "Select All"}
-              </button>
-              {selectedStudentIdsForTrack.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowBatchAssignModal(true)}
-                  className="btn-heritage-ink px-3.5 py-1.5 text-xs"
-                >
-                  <GraduationCap className="h-3.5 w-3.5" />
-                  Assign Track ({selectedStudentIdsForTrack.length})
-                </button>
-              )}
-              {workspace.students.some((s) => s.finalsTrack === "SYSTEM") && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedStudentIdsForTrack(
-                      workspace.students
-                        .filter((s) => s.finalsTrack === "SYSTEM")
-                        .map((s) => s.id)
-                    )
-                  }
-                  title="Select every student on the System Project finals track"
-                  className="btn-heritage-paper px-3 py-1.5 text-xs"
-                >
-                  <Laptop className="h-3.5 w-3.5" />
-                  Select System Project
-                </button>
-              )}
-              {selectedStudentIdsForTrack.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => requestSetStudentsExempt(true)}
-                    className="btn-heritage-paper px-3 py-1.5 text-xs"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Mark Exempt ({selectedStudentIdsForTrack.length})
-                  </button>
-                  {workspace.students.some(
-                    (s) => s.isExempt && selectedStudentIdsForTrack.includes(s.id)
-                  ) && (
-                    <button
-                      type="button"
-                      onClick={() => requestSetStudentsExempt(false)}
-                      className="btn-heritage-paper px-3 py-1.5 text-xs"
-                    >
-                      <ShieldOff className="h-3.5 w-3.5" />
-                      Unmark Exempt
-                    </button>
-                  )}
-                </>
-              )}
-              {renderAutoStampButton()}
               <button
                 type="button"
                 onClick={() => {
@@ -3188,6 +3286,157 @@ export function TeacherWorkspace({
               </button>
             </div>
           </div>
+
+          {/* ROW 2: Selection Controls (Left) & Batch Actions (Right) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border border-[#D6C6AA] bg-[#FAF6EC] px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedStudentIdsForTrack(
+                    selectedStudentIdsForTrack.length === workspace.students.length
+                      ? []
+                      : workspace.students.map((s) => s.id)
+                  );
+                }}
+                className="btn-heritage-paper px-2.5 py-1 text-[11px]"
+              >
+                {selectedStudentIdsForTrack.length === workspace.students.length
+                  ? "Deselect All"
+                  : "Select All"}
+              </button>
+              {workspace.students.some((s) => s.finalsTrack === "SYSTEM") && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedStudentIdsForTrack(
+                      workspace.students
+                        .filter((s) => s.finalsTrack === "SYSTEM")
+                        .map((s) => s.id)
+                    )
+                  }
+                  title="Select every student on the System Project finals track"
+                  className="btn-heritage-paper px-2.5 py-1 text-[11px]"
+                >
+                  <Laptop className="h-3 w-3" />
+                  Select System Project
+                </button>
+              )}
+              {selectedStudentIdsForTrack.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedStudentIdsForTrack([])}
+                  className="px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246] hover:text-[#16192C] hover:underline cursor-pointer"
+                >
+                  Clear ({selectedStudentIdsForTrack.length})
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedStudentIdsForTrack.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowBatchAssignModal(true)}
+                    className="btn-heritage-ink px-3 py-1.5 text-xs"
+                  >
+                    <GraduationCap className="h-3.5 w-3.5" />
+                    Assign Track ({selectedStudentIdsForTrack.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => requestSetStudentsExempt(true)}
+                    className="btn-heritage-paper px-3 py-1.5 text-xs"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Mark Exempt ({selectedStudentIdsForTrack.length})
+                  </button>
+                  {workspace.students.some(
+                    (s) => s.isExempt && selectedStudentIdsForTrack.includes(s.id)
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => requestSetStudentsExempt(false)}
+                      className="btn-heritage-paper px-3 py-1.5 text-xs"
+                    >
+                      <ShieldOff className="h-3.5 w-3.5" />
+                      Unmark Exempt
+                    </button>
+                  )}
+                </>
+              )}
+              {renderAutoStampButton()}
+              {(() => {
+                const unsentStarterIds = workspace.students
+                  .filter((s) => s.mustChangePassword && !s.tempPasswordSentAt)
+                  .map((s) => s.id);
+                const targetIds =
+                  selectedStudentIdsForTrack.length > 0
+                    ? selectedStudentIdsForTrack
+                    : unsentStarterIds;
+                const disabled = tempPwEmailBusy || targetIds.length === 0;
+                return (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => requestSendTempPasswords(targetIds, false)}
+                    title={
+                      targetIds.length === 0
+                        ? "All Starter PW students have already been emailed. Select specific students to resend."
+                        : selectedStudentIdsForTrack.length > 0
+                        ? `Generate and email temporary passwords via Brevo to ${targetIds.length} selected student(s)`
+                        : `Generate and email temporary passwords via Brevo to ${targetIds.length} unsent Starter PW student(s)`
+                    }
+                    className="btn-heritage-brass px-3 py-1.5 text-xs disabled:opacity-50"
+                  >
+                    {tempPwEmailBusy ? (
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5" />
+                    )}
+                    {tempPwEmailBusy
+                      ? "Emailing Passwords..."
+                      : targetIds.length > 0
+                      ? `Email Temp Passwords (${targetIds.length})`
+                      : "Email Temp Passwords"}
+                  </button>
+                );
+              })()}
+            </div>
+          </div>
+
+          {tempPwDispatchSummary && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 border border-[#C6B393] border-l-4 px-3.5 py-2.5 text-xs ${
+                tempPwDispatchSummary.failedCount > 0 && tempPwDispatchSummary.sentCount === 0
+                  ? "border-l-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
+                  : tempPwDispatchSummary.failedCount > 0
+                  ? "border-l-[#8A6923] bg-[#FEF3C7] text-[#78350F]"
+                  : "border-l-[#0E8F47] bg-[#DCFCE7] text-[#09592C]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-3 font-semibold">
+                <span>Temporary Password Email Batch ({tempPwDispatchSummary.total} processed):</span>
+                <span className="font-mono">{tempPwDispatchSummary.sentCount} Sent</span>
+                {tempPwDispatchSummary.skippedCount > 0 && (
+                  <span className="font-mono">{tempPwDispatchSummary.skippedCount} Skipped</span>
+                )}
+                {tempPwDispatchSummary.failedCount > 0 && (
+                  <span className="font-mono text-[#A92B2C]">
+                    {tempPwDispatchSummary.failedCount} Failed
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setTempPwDispatchSummary(null)}
+                className="text-[11px] font-bold underline cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           <div className="overflow-x-auto border border-[#C6B393] bg-white">
             <table className="w-full text-left text-xs">
@@ -3294,18 +3543,92 @@ export function TeacherWorkspace({
                       )}
                     </td>
                     <td className="px-3 py-2">
-                      {st.mustChangePassword ? (
-                        <span className="border border-[#D4AB50] bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#78350F]">
-                          Starter PW
-                        </span>
-                      ) : (
-                        <span className="border border-[#0E8F47] bg-[#DCFCE7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#09592C]">
-                          Personalized
-                        </span>
-                      )}
+                      <div className="flex flex-col items-start gap-1">
+                        {st.mustChangePassword ? (
+                          <span className="border border-[#D4AB50] bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#78350F]">
+                            Starter PW
+                          </span>
+                        ) : (
+                          <span className="border border-[#0E8F47] bg-[#DCFCE7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#09592C]">
+                            Personalized
+                          </span>
+                        )}
+                        {(() => {
+                          const live = tempPwStatusByStudentId[st.id];
+                          if (live?.status === "SENDING") {
+                            return (
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#5E5246]">
+                                <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                                Sending...
+                              </span>
+                            );
+                          }
+                          if (live?.status === "FAILED") {
+                            return (
+                              <span
+                                title={live.error || "Failed to send email"}
+                                className="inline-flex items-center gap-1 border border-[#A92B2C] bg-[#FEE2E2] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#7F1D1D]"
+                              >
+                                <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                                Email Failed
+                              </span>
+                            );
+                          }
+                          if (live?.status === "SENT") {
+                            return (
+                              <span className="inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#09592C]">
+                                <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
+                                Emailed
+                              </span>
+                            );
+                          }
+                          if (live?.status === "SKIPPED") {
+                            return (
+                              <span
+                                title={live.error || "Already emailed"}
+                                className="inline-flex items-center gap-1 border border-[#C6B393] bg-[#FAF6EC] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#5E5246]"
+                              >
+                                Already Emailed
+                              </span>
+                            );
+                          }
+                          if (st.tempPasswordSentAt) {
+                            return (
+                              <span
+                                title={`Temporary password emailed on ${formatDateTime(st.tempPasswordSentAt)}`}
+                                className="inline-flex items-center gap-1 border border-[#C6B393] bg-[#FAF6EC] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#5E5246]"
+                              >
+                                <Mail className="h-2.5 w-2.5 text-[#0E8F47]" />
+                                Emailed{" "}
+                                {new Date(st.tempPasswordSentAt).toLocaleDateString("en-PH", {
+                                  month: "short",
+                                  day: "numeric",
+                                })}
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                      </div>
                     </td>
                     <td className="px-3 py-2 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={tempPwEmailBusy}
+                          onClick={() =>
+                            requestSendTempPasswords([st.id], Boolean(st.tempPasswordSentAt))
+                          }
+                          title={
+                            st.tempPasswordSentAt
+                              ? `Resend a new temporary password via Brevo to ${st.email}`
+                              : `Generate and email a temporary password via Brevo to ${st.email}`
+                          }
+                          className="btn-heritage-paper px-2.5 py-1 text-[11px] disabled:opacity-50"
+                        >
+                          <KeyRound className="h-3 w-3 text-[#8A6923]" />
+                          {st.tempPasswordSentAt ? "Resend PW" : "Email PW"}
+                        </button>
                         {renderNotifyStudentButton(st, "normal")}
                         <button
                           type="button"
@@ -3578,6 +3901,39 @@ export function TeacherWorkspace({
                   </ul>
                 </div>
                   )}
+
+                  {importReport.importedStudentIds &&
+                    importReport.importedStudentIds.length > 0 && (
+                      <div className="border-t border-[#D6C6AA] pt-2.5 space-y-2">
+                        <p className="text-[11px] text-[#5E5246]">
+                          <strong>Step 2 (Optional):</strong> No emails were sent automatically.
+                          Verify the imported students in the roster table or dispatch temporary
+                          passwords via Brevo now.
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowUploadStudentsModal(false)}
+                            className="btn-heritage-paper flex-1 py-2 text-xs"
+                          >
+                            Review Roster First
+                          </button>
+                          <button
+                            type="button"
+                            disabled={tempPwEmailBusy}
+                            onClick={() => {
+                              const ids = importReport.importedStudentIds ?? [];
+                              setShowUploadStudentsModal(false);
+                              requestSendTempPasswords(ids, false);
+                            }}
+                            className="btn-heritage-primary flex-1 py-2 text-xs font-bold disabled:opacity-50"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Email Temp Passwords ({importReport.importedStudentIds.length})
+                          </button>
+                        </div>
+                      </div>
+                    )}
                 </div>
           )}
               </form>

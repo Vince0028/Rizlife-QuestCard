@@ -14,7 +14,11 @@ import {
   generateStudentImportCsvTemplate,
   generateStudentImportWorkbookTemplate,
 } from "./excel";
-import { notifyStudentSchema, updateEnrollmentTrackSchema } from "./validation";
+import {
+  notifyStudentSchema,
+  sendTempPasswordsSchema,
+  updateEnrollmentTrackSchema,
+} from "./validation";
 import {
   bulkImportStudentsForSection,
   createManagedQuest,
@@ -33,6 +37,7 @@ import {
   reorderManagedQuest,
   resetManagedUserPassword,
   reviewOrStampSubmission,
+  sendTemporaryPasswordEmailsForSection,
   setStudentsExempt,
   autoStampExemptStudents,
   toWorkspaceError,
@@ -354,6 +359,33 @@ export function createWorkspaceRoutes(getSession: SessionGetter) {
           );
         }
         const result = await notifyStudentProgress(session, parsed.data);
+        return Response.json(result, { status: 200 });
+      }),
+    },
+
+    // /api/workspace/students/send-temp-passwords (batch or individual Brevo dispatch)
+    studentsSendTempPasswords: {
+      POST: guard(async ({ req, session }) => {
+        if (session.role === "STUDENT") {
+          return Response.json(
+            { error: "Forbidden: Students cannot send temporary password emails." },
+            { status: 403 }
+          );
+        }
+        const body = await readJson(req);
+        const parsed = sendTempPasswordsSchema.safeParse(body);
+        if (!parsed.success) {
+          return Response.json(
+            { error: parsed.error.issues[0]?.message || "Invalid payload." },
+            { status: 400 }
+          );
+        }
+        const result = await sendTemporaryPasswordEmailsForSection({
+          sectionId: parsed.data.sectionId,
+          studentIds: parsed.data.studentIds,
+          forceResend: parsed.data.forceResend,
+          actor: session,
+        });
         return Response.json(result, { status: 200 });
       }),
     },

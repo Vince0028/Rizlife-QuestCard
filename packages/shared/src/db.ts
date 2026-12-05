@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { createSupabasePrismaClient, refreshRemoteContext } from "./supabase-adapter";
 
 const globalForPrisma = globalThis as unknown as {
-  rizlifePrismaV4: PrismaClient | undefined;
+  rizlifePrismaV5: PrismaClient | undefined;
 };
 
 function createClient(): PrismaClient {
@@ -15,10 +15,10 @@ function createClient(): PrismaClient {
 }
 
 export const prisma: PrismaClient =
-  globalForPrisma.rizlifePrismaV4 ?? createClient();
+  globalForPrisma.rizlifePrismaV5 ?? createClient();
 
 if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.rizlifePrismaV4 = prisma;
+  globalForPrisma.rizlifePrismaV5 = prisma;
 }
 
 /**
