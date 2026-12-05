@@ -15,6 +15,7 @@ for (const key of [
   "SUPABASE_URL",
   "SUPABASE_SECRET_KEY",
   "SUPABASE_SERVICE_ROLE_KEY",
+  "CRON_SECRET",
 ]) {
   delete process.env[key];
 }

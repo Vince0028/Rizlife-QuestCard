@@ -91,6 +91,7 @@ export const SCHEMA: Record<TableName, ModelSpec> = {
       microsoftOid: "String?",
       sessionVersion: "Int",
       tempPasswordExpiresAt: "DateTime?",
+      tempPasswordSentAt: "DateTime?",
       failedLoginCount: "Int",
       lockedUntil: "DateTime?",
       createdAt: "DateTime",

@@ -33,7 +33,7 @@ import {
   getCardThemePreset,
   getStampPreset,
 } from "./quest-card-presets";
-import { sendStudentReminderEmail } from "./brevo";
+import { sendStudentReminderEmail, sendTemporaryPasswordEmail } from "./brevo";
 import type { RoleValue, SessionPayload, SubmissionStatusValue } from "./types";
 
 const GENERIC_SERVER_ERROR =
@@ -504,6 +504,7 @@ export async function getSectionWorkspaceData(
               email: true,
               courseCode: true,
               mustChangePassword: true,
+              tempPasswordSentAt: true,
               isActive: true,
             },
           },
@@ -556,6 +557,11 @@ export async function getSectionWorkspaceData(
 
   const students = enrollments.map((e) => ({
     ...e.student,
+    tempPasswordSentAt: e.student.tempPasswordSentAt
+      ? e.student.tempPasswordSentAt instanceof Date
+        ? e.student.tempPasswordSentAt.toISOString()
+        : String(e.student.tempPasswordSentAt)
+      : null,
     finalsTrack: e.finalsTrack,
     assignedModuleTitle: e.assignedModuleTitle,
     assignedModuleUrl: e.assignedModuleUrl,
@@ -1456,6 +1462,7 @@ export async function bulkImportStudentsForSection(params: {
   // Rows the parser already rejected (missing fields, bad email, duplicates) count as skipped too.
   let skippedCount = parsed.errors.length;
   const rowErrors = [...parsed.errors];
+  const importedStudentIds: string[] = [];
   /** Temporary passwords for accounts this import created (shown once to the teacher). */
   const credentials: {
     rowNumber: number;
@@ -1480,6 +1487,9 @@ export async function bulkImportStudentsForSection(params: {
         },
         params.user
       );
+      if (res.student?.id && !importedStudentIds.includes(res.student.id)) {
+        importedStudentIds.push(res.student.id);
+      }
       if (res.created && res.temporaryPassword) {
         createdCount += 1;
         credentials.push({
@@ -1511,6 +1521,7 @@ export async function bulkImportStudentsForSection(params: {
     skippedCount,
     errors: rowErrors.sort((a, b) => a.rowNumber - b.rowNumber),
     credentials,
+    importedStudentIds,
   };
 }
 
@@ -1953,6 +1964,206 @@ export async function notifyStudentProgress(
       completionPercentage,
     },
     message: `Reminder email successfully sent to ${student.email} (${completionPercentage}% completed).`,
+  };
+}
+
+export interface TempPasswordDispatchRowResult {
+  studentId: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  status: "SENT" | "SKIPPED" | "FAILED";
+  sentAt?: string | null;
+  messageId?: string | null;
+  error?: string;
+}
+
+/**
+ * Generates fresh cryptographically secure temporary passwords and dispatches
+ * onboarding emails via Brevo in concurrent batches for selected students in a section.
+ *
+ * - Protects against accidental duplicate sends via `User.tempPasswordSentAt` unless `forceResend: true`.
+ * - Handles per-row validation or Brevo failures gracefully without aborting the batch.
+ */
+export async function sendTemporaryPasswordEmailsForSection(params: {
+  sectionId: string;
+  studentIds: string[];
+  forceResend?: boolean;
+  actor: SessionPayload;
+}) {
+  const section = await assertSectionAccess(params.sectionId, params.actor);
+  const uniqueIds = Array.from(new Set(params.studentIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    throw clientError("Select at least one student to email.", 400);
+  }
+
+  const enrollments = await prisma.enrollment.findMany({
+    where: {
+      sectionId: params.sectionId,
+      studentId: { in: uniqueIds },
+    },
+    include: {
+      student: {
+        select: {
+          id: true,
+          studentId: true,
+          firstName: true,
+          middleName: true,
+          lastName: true,
+          email: true,
+          role: true,
+          mustChangePassword: true,
+          tempPasswordSentAt: true,
+          isActive: true,
+        },
+      },
+    },
+  });
+
+  const byId = new Map(enrollments.map((e) => [e.student.id, e.student]));
+  const teacherName = `${params.actor.firstName} ${params.actor.lastName}`.trim() || "Your Instructor";
+  const isAdmin = (params.actor.role as RoleValue) === "ADMIN";
+  const results: TempPasswordDispatchRowResult[] = [];
+  const BATCH_SIZE = 5;
+
+  async function processOne(targetId: string): Promise<TempPasswordDispatchRowResult> {
+    const st = byId.get(targetId);
+    if (!st) {
+      return {
+        studentId: targetId,
+        email: "",
+        firstName: "",
+        lastName: "",
+        status: "FAILED",
+        error: "Student is not enrolled in this section.",
+      };
+    }
+
+    if (!st.firstName?.trim()) {
+      return {
+        studentId: st.id,
+        email: st.email,
+        firstName: st.firstName || "",
+        lastName: st.lastName || "",
+        status: "FAILED",
+        error: "Missing student First Name.",
+      };
+    }
+
+    if (!st.email?.trim() || !st.email.includes("@")) {
+      return {
+        studentId: st.id,
+        email: st.email || "",
+        firstName: st.firstName,
+        lastName: st.lastName,
+        status: "FAILED",
+        error: "Invalid APC Email address.",
+      };
+    }
+
+    if (!params.forceResend && st.tempPasswordSentAt) {
+      return {
+        studentId: st.id,
+        email: st.email,
+        firstName: st.firstName,
+        lastName: st.lastName,
+        status: "SKIPPED",
+        sentAt: st.tempPasswordSentAt.toISOString(),
+        error: "Temporary password already emailed. Use Resend to issue a new one.",
+      };
+    }
+
+    if (!isAdmin) {
+      const scope = await getStudentScopeForTeacher(st.id, params.actor);
+      if (scope.shared) {
+        return {
+          studentId: st.id,
+          email: st.email,
+          firstName: st.firstName,
+          lastName: st.lastName,
+          status: "FAILED",
+          error: "Student is enrolled in multiple sections; an admin must reset their password.",
+        };
+      }
+    }
+
+    try {
+      const issued = await issueTemporaryPassword(st.id);
+      const dispatch = await sendTemporaryPasswordEmail({
+        student: {
+          id: st.id,
+          firstName: st.firstName,
+          middleName: st.middleName,
+          lastName: st.lastName,
+          email: st.email,
+          studentId: st.studentId,
+        },
+        section: {
+          id: section.id,
+          code: section.code,
+          name: section.name,
+          term: section.term,
+        },
+        teacherName,
+        temporaryPassword: issued.temporaryPassword,
+        expiresAtIso: issued.expiresAt,
+      });
+
+      if (!dispatch.ok) {
+        return {
+          studentId: st.id,
+          email: st.email,
+          firstName: st.firstName,
+          lastName: st.lastName,
+          status: "FAILED",
+          error: dispatch.error || "Brevo email dispatch failed.",
+        };
+      }
+
+      const sentAt = new Date();
+      await prisma.user.update({
+        where: { id: st.id },
+        data: { tempPasswordSentAt: sentAt },
+      });
+
+      return {
+        studentId: st.id,
+        email: st.email,
+        firstName: st.firstName,
+        lastName: st.lastName,
+        status: "SENT",
+        sentAt: sentAt.toISOString(),
+        messageId: dispatch.messageId ?? null,
+      };
+    } catch (err) {
+      return {
+        studentId: st.id,
+        email: st.email,
+        firstName: st.firstName,
+        lastName: st.lastName,
+        status: "FAILED",
+        error: toWorkspaceError(err).message,
+      };
+    }
+  }
+
+  for (let i = 0; i < uniqueIds.length; i += BATCH_SIZE) {
+    const chunk = uniqueIds.slice(i, i + BATCH_SIZE);
+    const batchResults = await Promise.all(chunk.map(processOne));
+    results.push(...batchResults);
+  }
+
+  const sentCount = results.filter((r) => r.status === "SENT").length;
+  const skippedCount = results.filter((r) => r.status === "SKIPPED").length;
+  const failedCount = results.filter((r) => r.status === "FAILED").length;
+
+  return {
+    ok: failedCount === 0,
+    total: results.length,
+    sentCount,
+    skippedCount,
+    failedCount,
+    results,
   };
 }
 

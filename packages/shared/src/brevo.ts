@@ -592,3 +592,236 @@ export async function sendStudentReminderEmail(
     };
   }
 }
+
+export interface SendTemporaryPasswordEmailParams {
+  student: StudentReminderRecipient;
+  section: StudentReminderSection;
+  teacherName: string;
+  temporaryPassword: string;
+  expiresAtIso: string;
+  studentPortalUrl?: string;
+}
+
+export interface SendTemporaryPasswordEmailResult {
+  ok: boolean;
+  messageId?: string | null;
+  recipientEmail?: string;
+  statusCode?: number;
+  error?: string;
+}
+
+/**
+ * Dispatches an individual temporary password onboarding email to a student
+ * via Brevo's transactional email API (POST https://api.brevo.com/v3/smtp/email).
+ * Greets the student by First Name with their APC email, temporary password,
+ * expiration date, and direct student portal login link.
+ */
+export async function sendTemporaryPasswordEmail(
+  params: SendTemporaryPasswordEmailParams
+): Promise<SendTemporaryPasswordEmailResult> {
+  const apiKey = loadEnvValue("BREVO_API_KEY");
+  if (!apiKey) {
+    return {
+      ok: false,
+      statusCode: 422,
+      error:
+        "Brevo API key is not configured. Please set BREVO_API_KEY in the environment.",
+    };
+  }
+
+  const recipientEmail = params.student.email.trim();
+  if (!recipientEmail || !recipientEmail.includes("@")) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: `Invalid recipient email address: "${params.student.email}".`,
+    };
+  }
+
+  const firstName = params.student.firstName.trim();
+  if (!firstName) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: "Student First Name is missing.",
+    };
+  }
+
+  const senderEmail =
+    loadEnvValue("BREVO_SENDER_EMAIL") ||
+    process.env.BREVO_SENDER_EMAIL?.trim() ||
+    "noreply@rizlife.apc.edu.ph";
+
+  if (!senderEmail || senderEmail === "noreply@rizlife.apc.edu.ph") {
+    return {
+      ok: false,
+      statusCode: 422,
+      error:
+        "BREVO_SENDER_EMAIL is not set in your .env or the server has not reloaded it. Please restart the server so it loads your verified sender.",
+    };
+  }
+
+  const senderName = loadEnvValue("BREVO_SENDER_NAME") || "RizLife Portal";
+  const studentDisplayName = formatStudentDisplayName(params.student);
+
+  const basePortalUrl = (
+    params.studentPortalUrl ||
+    loadEnvValue("STUDENT_PORTAL_URL") ||
+    "http://localhost:3001"
+  ).replace(/\/$/, "");
+  const loginUrl = `${basePortalUrl}/login`;
+
+  const expiresDate = new Date(params.expiresAtIso);
+  const formattedExpiry = Number.isNaN(expiresDate.getTime())
+    ? params.expiresAtIso
+    : new Intl.DateTimeFormat("en-PH", {
+        timeZone: QUEST_DEADLINE_TIME_ZONE,
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(expiresDate);
+
+  const subject = `[RizLife ${params.section.code}] Your Temporary Login Password`;
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:24px 12px;background:#F4EBDA;font-family:Georgia,'Times New Roman',serif;color:#16192C;">
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:600px;margin:0 auto;border:2px solid #16192C;background:#FAF6EC;">
+      <tr>
+        <td style="background:#16192C;padding:22px 26px;border-bottom:3px solid #C59B42;">
+          <div style="font-family:monospace;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#D4AB50;font-weight:bold;">
+            Asia Pacific College &bull; ${escapeHtml(params.section.code)}
+          </div>
+          <h1 style="margin:6px 0 0 0;font-size:22px;color:#FAF6EC;font-weight:700;">
+            RizLife QuestCard Account Credentials
+          </h1>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:26px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;line-height:1.6;color:#2E2A26;">
+          <p style="margin:0 0 14px 0;">Hi <strong>${escapeHtml(firstName)}</strong>,</p>
+          <p style="margin:0 0 18px 0;">
+            Your instructor (<strong>${escapeHtml(params.teacherName)}</strong>) has issued your temporary login credentials for <strong>RizLife QuestCard</strong> (${escapeHtml(params.section.code)} &mdash; ${escapeHtml(params.section.term)}).
+          </p>
+
+          <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 18px 0;border:1px solid #C6B393;border-left:4px solid #16192C;background:#FFFBF3;">
+            <tr>
+              <td style="padding:16px 18px;">
+                <div style="font-family:monospace;font-size:10px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:#5E5246;">
+                  APC Email Address
+                </div>
+                <div style="margin:2px 0 12px 0;font-family:monospace;font-size:14px;font-weight:700;color:#16192C;">
+                  ${escapeHtml(recipientEmail)}
+                </div>
+                <div style="font-family:monospace;font-size:10px;font-weight:bold;letter-spacing:1.4px;text-transform:uppercase;color:#5E5246;">
+                  Temporary Password
+                </div>
+                <div style="margin:4px 0 0 0;display:inline-block;padding:8px 14px;border:1px solid #16192C;background:#16192C;color:#FAF6EC;font-family:monospace;font-size:16px;font-weight:700;letter-spacing:1.5px;">
+                  ${escapeHtml(params.temporaryPassword)}
+                </div>
+              </td>
+            </tr>
+          </table>
+
+          <p style="margin:0 0 18px 0;font-size:13px;color:#5E5246;">
+            You will be asked to choose a personal password as soon as you sign in. This temporary password expires on <strong>${escapeHtml(formattedExpiry)} (Asia/Manila)</strong>.
+          </p>
+
+          <p style="margin:0 0 22px 0;">
+            <a href="${escapeHtml(loginUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 22px;background:#0E8F47;color:#FAF6EC;text-decoration:none;font-weight:700;font-size:14px;border:1px solid #09592C;">
+              Sign In to RizLife QuestCard &rarr;
+            </a>
+          </p>
+
+          <p style="margin:0;font-size:12px;color:#7A6B5D;border-top:1px solid #E5DAC6;padding-top:14px;">
+            If the button does not open, copy and paste this link into your browser:<br />
+            <span style="font-family:monospace;color:#16192C;">${escapeHtml(loginUrl)}</span>
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="background:#EFE6D2;padding:12px 26px;border-top:1px solid #C6B393;font-family:monospace;font-size:11px;color:#5E5246;">
+          Asia Pacific College &bull; Life and Works of Jose Rizal (RIZLIFE)
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const textContent = [
+    `Hi ${firstName},`,
+    ``,
+    `Your instructor (${params.teacherName}) has issued your temporary login credentials for RizLife QuestCard (${params.section.code} - ${params.section.term}).`,
+    ``,
+    `APC Email: ${recipientEmail}`,
+    `Temporary Password: ${params.temporaryPassword}`,
+    `Expires: ${formattedExpiry} (Asia/Manila)`,
+    ``,
+    `Sign in here: ${loginUrl}`,
+    `You will be asked to set your own personal password right after signing in.`,
+    ``,
+    `Asia Pacific College • RizLife QuestCard`,
+  ].join("\n");
+
+  const payload = {
+    sender: { name: senderName, email: senderEmail },
+    to: [{ email: recipientEmail, name: studentDisplayName }],
+    subject,
+    htmlContent: html,
+    textContent,
+  };
+
+  try {
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { messageId?: string };
+      return {
+        ok: true,
+        messageId: data.messageId || null,
+        recipientEmail,
+      };
+    }
+
+    let errorDetail = `HTTP ${res.status}`;
+    try {
+      const errJson = (await res.json()) as { message?: string; code?: string };
+      if (errJson?.message) {
+        errorDetail = errJson.message;
+      } else if (errJson?.code) {
+        errorDetail = `${errJson.code}: ${errJson.message || "Brevo request failed"}`;
+      }
+    } catch {
+      // non-json response body
+    }
+
+    return {
+      ok: false,
+      statusCode: res.status >= 500 ? 502 : 422,
+      error: `Brevo email dispatch failed: ${errorDetail}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      statusCode: 502,
+      error: `Network error connecting to Brevo: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    };
+  }
+}
