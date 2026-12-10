@@ -203,14 +203,15 @@ async function fetchTable(creds: RemoteCreds, table: TableName): Promise<AnyReco
         if (page.length < PAGE_SIZE) break;
       }
       const hydrated = rows.map((r) => hydrateRow(table, r, true));
-      if (!IS_PRODUCTION && unsupportedRemoteColumns[table].size > 0) {
-        const localRows = loadLocalStore()[table] ?? [];
-        const localById = new Map(localRows.map((lr) => [lr.id, lr]));
+      if (unsupportedRemoteColumns[table].size > 0) {
+        // Preserve values for columns not yet migrated in Supabase from in-memory cache (first) or local dev mirror.
+        const prevRows = remoteCache?.[table] ?? (!IS_PRODUCTION ? loadLocalStore()[table] ?? [] : []);
+        const prevById = new Map(prevRows.map((lr) => [lr.id, lr]));
         for (const row of hydrated) {
-          const local = localById.get(row.id);
-          if (!local) continue;
+          const prev = prevById.get(row.id);
+          if (!prev) continue;
           for (const col of unsupportedRemoteColumns[table]) {
-            if (local[col] !== undefined) row[col] = local[col];
+            if (prev[col] !== undefined) row[col] = prev[col];
           }
         }
       }
@@ -484,7 +485,10 @@ export function commitRemote(apply: (store: Store) => void) {
     apply(remoteCache);
     const snapshot = remoteCache;
     if (!IS_PRODUCTION) {
-      setImmediate(() => writeMirror(snapshot));
+      const hasUnmigrated =
+        unsupportedRemoteTables.size > 0 ||
+        TABLE_NAMES.some((t) => unsupportedRemoteColumns[t].size > 0);
+      setImmediate(() => writeMirror(snapshot, hasUnmigrated));
     }
   }
 }
