@@ -200,6 +200,7 @@ export function TeacherWorkspace({
 
   const [trackerSearch, setTrackerSearch] = useState("");
   const [trackerCourseFilter, setTrackerCourseFilter] = useState("ALL");
+  const [rosterSearch, setRosterSearch] = useState("");
   const [cellDrawer, setCellDrawer] = useState<{
     student: WorkspaceStudentItem;
     quest: WorkspaceQuestItem;
@@ -591,9 +592,9 @@ export function TeacherWorkspace({
           }}
           className={`btn-heritage-paper ${
             variant === "compact"
-              ? "px-2 py-0.5 text-[10px]"
-              : "px-2.5 py-1 text-[11px]"
-          } disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition`}
+              ? "px-2 py-0.5 text-[11px]"
+              : "px-3 py-1.5 text-xs"
+          } disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition`}
         >
           {isSending ? (
             <>
@@ -1546,7 +1547,7 @@ export function TeacherWorkspace({
         "ok",
         `Imported ${data.createdCount} new + ${data.enrolledExistingCount} existing students${
           data.updatedCount ? ` (${data.updatedCount} updated)` : ""
-        }. Review the roster and click "Email Temp Passwords" when ready.`
+        }. Review the roster and click "Send Login Access" when ready.`
       );
       await loadWorkspace(selectedSectionId);
     } finally {
@@ -1810,24 +1811,57 @@ export function TeacherWorkspace({
 
   function requestAutoStamp() {
     if (!workspace) return;
-    if (exemptStudentCount === 0 || exemptQuestCount === 0) {
+    const selectedNotYetExempt = selectedStudentIdsForTrack.filter((id) => {
+      const st = workspace.students.find((s) => s.id === id);
+      return st && !st.isExempt;
+    });
+
+    if (exemptQuestCount === 0) {
       showToast(
         "err",
-        exemptStudentCount === 0
-          ? "Mark at least one student exempt first (My Students tab)."
-          : "Set at least one task as exempt first (Manage Tasks tab)."
+        exemptStudentCount === 0 && selectedNotYetExempt.length > 0
+          ? `Click "Mark Exempt (${selectedStudentIdsForTrack.length})" below first, then open the Manage Tasks tab and toggle "Exempt: On" on the tasks you want auto-stamped.`
+          : "Set at least one task as Exempt: On first in the Manage Tasks tab."
       );
       return;
     }
+
+    if (exemptStudentCount === 0 && selectedNotYetExempt.length === 0) {
+      showToast(
+        "err",
+        "Select one or more students and click Mark Exempt first (My Students tab)."
+      );
+      return;
+    }
+
+    const effectiveStudentCount = exemptStudentCount + selectedNotYetExempt.length;
     askConfirm({
       title: "Auto Stamp Exempt Students?",
       description:
-        "Every exempt student gets an EXEMPTED stamp on every exempt task. Tasks they already have stamped are skipped. These stamps count toward completion but not toward speed rankings.",
-      highlightText: `${exemptStudentCount} student(s) × ${exemptQuestCount} task(s)`,
+        selectedNotYetExempt.length > 0
+          ? `Marks your ${selectedNotYetExempt.length} selected student(s) as Exempt and applies an EXEMPTED stamp to every exempt task. Tasks already stamped are skipped.`
+          : "Every exempt student gets an EXEMPTED stamp on every exempt task. Tasks they already have stamped are skipped. These stamps count toward completion but not toward speed rankings.",
+      highlightText: `${effectiveStudentCount} student(s) × ${exemptQuestCount} task(s)`,
       confirmLabel: "Auto Stamp",
       variant: "primary",
       customIcon: <Sparkles className="h-5 w-5" />,
       onConfirm: async () => {
+        if (selectedNotYetExempt.length > 0) {
+          const markRes = await apiFetch(`${apiBase}/students/exempt`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sectionId: workspace.section.id,
+              studentIds: selectedNotYetExempt,
+              isExempt: true,
+            }),
+          });
+          if (!markRes.ok) {
+            showToast("err", markRes.data.error || "Failed to mark selected students exempt.");
+            return;
+          }
+          setSelectedStudentIdsForTrack([]);
+        }
         const res = await apiFetch(`${apiBase}/sections/${workspace.section.id}/auto-stamp`, {
           method: "POST",
         });
@@ -1845,14 +1879,23 @@ export function TeacherWorkspace({
   }
 
   function renderAutoStampButton() {
+    const ready = exemptStudentCount > 0 && exemptQuestCount > 0;
     return (
       <button
         type="button"
         onClick={requestAutoStamp}
-        title={`${exemptStudentCount} exempt student(s), ${exemptQuestCount} exempt task(s)`}
-        className="btn-heritage-ink px-3.5 py-1.5 text-xs"
+        title={
+          ready
+            ? `Auto-stamp ${exemptStudentCount} exempt student(s) across ${exemptQuestCount} exempt task(s)`
+            : exemptStudentCount === 0
+            ? "Mark at least one student Exempt first (My Students tab), then set exempt tasks (Manage Tasks tab)."
+            : "Set at least one task as Exempt: On first (Manage Tasks tab)."
+        }
+        className={`px-3 py-1.5 text-xs whitespace-nowrap ${
+          ready ? "btn-heritage-ink" : "btn-heritage-paper"
+        }`}
       >
-        <Sparkles className="h-3.5 w-3.5" />
+        <Sparkles className={`h-3.5 w-3.5 ${ready ? "text-[#D4AB50]" : "text-[#8A6923]"}`} />
         Auto Stamp Exempted ({exemptStudentCount}×{exemptQuestCount})
       </button>
     );
@@ -2620,30 +2663,68 @@ export function TeacherWorkspace({
         </div>
       )}
 
-      {/* TAB 3: CLASS EXCEL TRACKER */}
+      {/* TAB 3: CLASS TASK TRACKER */}
       {workspace && activeTab === "tracker" && (
         <div className="folio-panel p-5 space-y-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <h2 className="font-display text-xl font-bold text-[#16192C]">
-              {workspace.section.code}_Task Tracker
-            </h2>
+          {/* ROW 1: Header & Export Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2D6C0] pb-3">
+            <div className="flex items-center gap-2.5">
+              <QuillInkwellWatermark className="h-9 w-9" />
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#16192C]">
+                  Task Tracker — {workspace.section.code}
+                </h2>
+                <p className="font-mono text-[11px] uppercase tracking-wider text-[#5E5246]">
+                  {filteredStudents.length} of {workspace.students.length} students •{" "}
+                  {workspace.quests.length} tasks
+                </p>
+              </div>
+            </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#5E5246]" />
+              <button
+                type="button"
+                onClick={() => void loadWorkspace(selectedSectionId)}
+                className="btn-heritage-paper px-3 py-1.5 text-xs whitespace-nowrap"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+              <a
+                href={`${apiBase}/sections/${workspace.section.id}/export?format=csv`}
+                className="btn-heritage-paper px-3 py-1.5 text-xs whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </a>
+              <a
+                href={`${apiBase}/sections/${workspace.section.id}/export?format=xlsx`}
+                className="btn-heritage-primary px-3.5 py-1.5 text-xs whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export Excel (.xlsx)
+              </a>
+            </div>
+          </div>
+
+          {/* ROW 2: Search, Course Filter & Interactive Legend */}
+          <div className="flex flex-col gap-2.5 border border-[#D6C6AA] bg-[#FAF6EC] px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1 sm:flex-none sm:w-64">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5E5246]" />
                 <input
                   type="text"
-                  placeholder="Search student or ID..."
+                  placeholder="Search student name or ID..."
                   value={trackerSearch}
                   onChange={(e) => setTrackerSearch(e.target.value)}
-                  className="folio-input py-1.5 pl-8 pr-3 text-xs"
+                  className="folio-input w-full py-1.5 pl-8 pr-3 text-xs"
                 />
               </div>
 
               <select
                 value={trackerCourseFilter}
                 onChange={(e) => setTrackerCourseFilter(e.target.value)}
-                className="folio-input px-2.5 py-1.5 text-xs"
+                className="folio-input px-3 py-1.5 text-xs font-semibold"
               >
                 <option value="ALL">All Courses</option>
                 {distinctCourses.map((c) => (
@@ -2652,151 +2733,158 @@ export function TeacherWorkspace({
                   </option>
                 ))}
               </select>
+            </div>
 
-              <a
-                href={`${apiBase}/sections/${workspace.section.id}/export?format=xlsx`}
-                className="btn-heritage-primary px-3 py-1.5 text-xs"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export Excel (.xlsx)
-              </a>
-              <a
-                href={`${apiBase}/sections/${workspace.section.id}/export?format=csv`}
-                className="btn-heritage-paper px-3 py-1.5 text-xs"
-              >
-                <Download className="h-3.5 w-3.5" />
-                CSV
-              </a>
-              <button
-                type="button"
-                onClick={() => void loadWorkspace(selectedSectionId)}
-                className="btn-heritage-paper px-3 py-1.5 text-xs"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-                Refresh
-              </button>
+            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] font-semibold text-[#5E5246]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 border border-[#0E8F47] bg-[#DCFCE7]" />
+                Stamped
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 border border-[#D4AB50] bg-[#FEF3C7]" />
+                Check
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 border border-[#A92B2C] bg-[#FEE2E2]" />
+                Revise
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 border border-[#D6C6AA] bg-[#FAF6EC]" />
+                Not Started
+              </span>
             </div>
           </div>
 
-          <div className="overflow-x-auto touch-pan-x border border-[#C6B393] bg-white">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b-2 border-[#C6B393] bg-[#EFE6D2] text-[#16192C]">
-                  <th className="md:sticky md:left-0 md:z-20 min-w-[115px] border-r border-[#C6B393] bg-[#EFE6D2] px-3 py-2.5 font-mono">
-                    Student ID
-                  </th>
-                  <th className="md:sticky md:left-[115px] md:z-20 min-w-[125px] border-r border-[#C6B393] bg-[#EFE6D2] px-3 py-2.5">
-                    Last Name
-                  </th>
-                  <th className="md:sticky md:left-[240px] md:z-20 min-w-[135px] border-r border-[#C6B393] bg-[#EFE6D2] px-3 py-2.5">
-                    First Name
-                  </th>
-                  <th className="min-w-[115px] border-r border-[#C6B393] px-3 py-2.5">
-                    Middle Name
-                  </th>
-                  <th className="px-3 py-2.5">Course</th>
-                  <th className="px-3 py-2.5 text-center">Progress</th>
-                  <th className="px-3 py-2.5 text-center min-w-[95px]">Reminder</th>
-                  {workspace.quests.map((q) => (
-                    <th
-                      key={q.id}
-                      title={`Task ${q.taskNumber}: ${q.title}`}
-                      className="min-w-[88px] border-l border-[#C6B393] px-2 py-2.5 text-center"
-                    >
-                      <div className="font-mono font-bold">T{q.taskNumber}</div>
-                      <div className="max-w-[82px] truncate text-[10px] font-normal text-[#5E5246]">
-                        {q.title}
-                      </div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredStudents.map((st) => {
-                  let stampedCount = 0;
-                  for (const q of workspace.quests) {
-                    if (submissionMap.get(`${st.id}:${q.id}`)?.status === "STAMPED") {
-                      stampedCount += 1;
-                    }
-                  }
-                  return (
-                    <tr
-                      key={st.id}
-                      className="border-b border-[#EFE6D2] hover:bg-[#FAF6EC]"
-                    >
-                      <td className="md:sticky md:left-0 md:z-10 border-r border-[#C6B393] bg-white px-3 py-2 font-mono text-[11px] font-semibold text-[#16192C]">
-                        {st.studentId || "-"}
-                      </td>
-                      <td className="md:sticky md:left-[115px] md:z-10 border-r border-[#C6B393] bg-white px-3 py-2 font-bold text-[#16192C]">
-                        {st.lastName}
-                      </td>
-                      <td className="md:sticky md:left-[240px] md:z-10 border-r border-[#C6B393] bg-white px-3 py-2 font-semibold text-[#16192C]">
-                        {st.firstName}
-                      </td>
-                      <td className="border-r border-[#EFE6D2] px-3 py-2 text-[#5E5246]">
-                        {st.middleName || "-"}
-                      </td>
-                      <td className="px-3 py-2 text-[#5E5246]">
-                        {st.courseCode || "-"}
-                      </td>
-                      <td className="px-3 py-2 text-center font-mono font-bold text-[#0E8F47]">
-                        {stampedCount}/{workspace.quests.length}
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        {renderNotifyStudentButton(st, "compact")}
-                      </td>
-                      {workspace.quests.map((q) => {
-                        const sub = submissionMap.get(`${st.id}:${q.id}`);
-                        const status = sub?.status || "NOT_STARTED";
-                        const cellClass =
-                          status === "STAMPED"
-                            ? "bg-[#DCFCE7] text-[#09592C] hover:bg-[#BBF7D0]"
-                            : status === "PENDING_REVIEW"
-                              ? "bg-[#FEF3C7] text-[#78350F] hover:bg-[#FDE68A]"
-                              : status === "NEEDS_REVISION"
-                                ? "bg-[#FEE2E2] text-[#7F1D1D] hover:bg-[#FECACA]"
-                                : "bg-[#F9FAFB] text-[#6B7280] hover:bg-[#EFE6D2]";
+          {/* MODERN RESPONSIVE TASK TRACKER CARD-LIST */}
+          {filteredStudents.length === 0 ? (
+            <div className="border border-dashed border-[#C6B393] bg-[#FFFBF3] p-8 text-center text-sm text-[#5E5246]">
+              {workspace.students.length === 0
+                ? `No students enrolled in ${workspace.section.code} yet.`
+                : `No students match your current search or course filter.`}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredStudents.map((st) => {
+                let stampedCount = 0;
+                let pendingCount = 0;
+                for (const q of workspace.quests) {
+                  const s = submissionMap.get(`${st.id}:${q.id}`)?.status;
+                  if (s === "STAMPED") stampedCount += 1;
+                  else if (s === "PENDING_REVIEW") pendingCount += 1;
+                }
+                const totalTasks = workspace.quests.length;
+                const pct = totalTasks > 0 ? Math.round((stampedCount / totalTasks) * 100) : 0;
+                const initials = `${st.firstName?.charAt(0) ?? ""}${st.lastName?.charAt(0) ?? ""}`.toUpperCase();
+                const fullName = `${st.lastName}, ${st.firstName}${st.middleName ? ` ${st.middleName}` : ""}`;
 
-                        return (
-                          <td
-                            key={q.id}
-                            className="border-l border-[#EFE6D2] p-1 text-center"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => openCellModal(st, q)}
-                              className={`w-full px-1.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${cellClass}`}
-                            >
-                              {status === "STAMPED" && sub?.exempted ? (
-                                <span className="inline-flex items-center gap-1" title="Auto-stamped: exempt">
-                                  <ShieldCheck className="h-3 w-3" />
-                                  Exempt
-                                </span>
-                              ) : status === "STAMPED" ? (
-                                <span className="inline-flex items-center gap-1">
-                                  <Feather className="h-3 w-3" />
-                                  Stamped
-                                </span>
-                              ) : status === "PENDING_REVIEW" ? (
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock className="h-3 w-3" />
-                                  Check
-                                </span>
-                              ) : status === "NEEDS_REVISION" ? (
-                                "Revise"
-                              ) : (
-                                "-"
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                return (
+                  <div
+                    key={st.id}
+                    className="border border-[#C6B393] bg-white p-4 transition hover:border-[#8A6923] hover:bg-[#FDFBF7]"
+                  >
+                    {/* Student Header + Progress Bar + Reminder Action */}
+                    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="hidden h-10 w-10 shrink-0 items-center justify-center border border-[#C6B393] bg-[#EFE6D2] font-display text-sm font-bold text-[#16192C] sm:flex">
+                          {initials || "ST"}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                            <h3 className="font-display text-base font-bold leading-snug text-[#16192C]">
+                              {fullName}
+                            </h3>
+                            {st.studentId && (
+                              <span className="font-mono text-xs font-semibold text-[#5E5246] whitespace-nowrap">
+                                {st.studentId}
+                              </span>
+                            )}
+                            {st.courseCode && (
+                              <span className="border border-[#D6C6AA] bg-[#FAF6EC] px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-[#5E5246] whitespace-nowrap">
+                                {st.courseCode}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        {pendingCount > 0 && (
+                          <span className="inline-flex items-center gap-1 border border-[#D4AB50] bg-[#FEF3C7] px-2 py-0.5 font-mono text-[11px] font-bold text-[#78350F] whitespace-nowrap">
+                            <Clock className="h-3 w-3" />
+                            {pendingCount} Waiting
+                          </span>
+                        )}
+                        <div className="flex items-center gap-2.5 min-w-[155px]">
+                          <div className="h-2.5 flex-1 overflow-hidden border border-[#C6B393] bg-[#EFE6D2]">
+                            <div
+                              className="h-full bg-[#0E8F47] transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono text-xs font-bold text-[#09592C] whitespace-nowrap">
+                            {stampedCount}/{totalTasks} ({pct}%)
+                          </span>
+                        </div>
+                        {renderNotifyStudentButton(st, "normal")}
+                      </div>
+                    </div>
+
+                    {/* Interactive Task Tiles Grid (click any tile to review/stamp) */}
+                    {workspace.quests.length > 0 && (
+                      <div className="mt-3.5 border-t border-[#EFE6D2] pt-3">
+                        <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-12">
+                          {workspace.quests.map((q) => {
+                            const sub = submissionMap.get(`${st.id}:${q.id}`);
+                            const status = sub?.status || "NOT_STARTED";
+                            const isExemptStamp = status === "STAMPED" && Boolean(sub?.exempted);
+                            const statusLabel = isExemptStamp
+                              ? "Exempt (Auto-stamped)"
+                              : status === "STAMPED"
+                              ? "Stamped"
+                              : status === "PENDING_REVIEW"
+                              ? "Waiting to Check"
+                              : status === "NEEDS_REVISION"
+                              ? "Needs Revision"
+                              : "Not Started";
+
+                            const tileClass =
+                              status === "STAMPED"
+                                ? "border-[#0E8F47] bg-[#DCFCE7] text-[#09592C] hover:bg-[#BBF7D0]"
+                                : status === "PENDING_REVIEW"
+                                ? "border-[#D4AB50] bg-[#FEF3C7] text-[#78350F] hover:bg-[#FDE68A]"
+                                : status === "NEEDS_REVISION"
+                                ? "border-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D] hover:bg-[#FECACA]"
+                                : "border-[#D6C6AA] bg-[#FAF6EC] text-[#5E5246] hover:border-[#8A6923] hover:bg-[#EFE6D2]";
+
+                            return (
+                              <button
+                                key={q.id}
+                                type="button"
+                                onClick={() => openCellModal(st, q)}
+                                title={`Task #${q.taskNumber}: ${q.title} — ${statusLabel}`}
+                                className={`flex items-center justify-center gap-1 border px-1.5 py-1.5 font-mono text-xs font-bold transition cursor-pointer ${tileClass}`}
+                              >
+                                {isExemptStamp ? (
+                                  <ShieldCheck className="h-3 w-3 shrink-0" />
+                                ) : status === "STAMPED" ? (
+                                  <Feather className="h-3 w-3 shrink-0" />
+                                ) : status === "PENDING_REVIEW" ? (
+                                  <Clock className="h-3 w-3 shrink-0" />
+                                ) : status === "NEEDS_REVISION" ? (
+                                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                                ) : null}
+                                <span>T{q.taskNumber}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -3287,128 +3375,160 @@ export function TeacherWorkspace({
             </div>
           </div>
 
-          {/* ROW 2: Selection Controls (Left) & Batch Actions (Right) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border border-[#D6C6AA] bg-[#FAF6EC] px-3 py-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedStudentIdsForTrack(
-                    selectedStudentIdsForTrack.length === workspace.students.length
-                      ? []
-                      : workspace.students.map((s) => s.id)
-                  );
-                }}
-                className="btn-heritage-paper px-2.5 py-1 text-[11px]"
-              >
-                {selectedStudentIdsForTrack.length === workspace.students.length
-                  ? "Deselect All"
-                  : "Select All"}
-              </button>
-              {workspace.students.some((s) => s.finalsTrack === "SYSTEM") && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedStudentIdsForTrack(
-                      workspace.students
-                        .filter((s) => s.finalsTrack === "SYSTEM")
-                        .map((s) => s.id)
-                    )
-                  }
-                  title="Select every student on the System Project finals track"
-                  className="btn-heritage-paper px-2.5 py-1 text-[11px]"
-                >
-                  <Laptop className="h-3 w-3" />
-                  Select System Project
-                </button>
-              )}
-              {selectedStudentIdsForTrack.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedStudentIdsForTrack([])}
-                  className="px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[#5E5246] hover:text-[#16192C] hover:underline cursor-pointer"
-                >
-                  Clear ({selectedStudentIdsForTrack.length})
-                </button>
-              )}
-            </div>
+          {/* ROW 2: Stable Search, Quick-Select & Section-Level Actions (never jumps on selection) */}
+          {(() => {
+            const systemProjectIds = workspace.students
+              .filter((s) => s.finalsTrack === "SYSTEM")
+              .map((s) => s.id);
+            const allSelected =
+              workspace.students.length > 0 &&
+              selectedStudentIdsForTrack.length === workspace.students.length;
+            const systemProjectOnlySelected =
+              systemProjectIds.length > 0 &&
+              selectedStudentIdsForTrack.length === systemProjectIds.length &&
+              systemProjectIds.every((id) => selectedStudentIdsForTrack.includes(id));
+            const unsentPendingIds = workspace.students
+              .filter((s) => s.mustChangePassword && !s.tempPasswordSentAt)
+              .map((s) => s.id);
 
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedStudentIdsForTrack.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setShowBatchAssignModal(true)}
-                    className="btn-heritage-ink px-3 py-1.5 text-xs"
-                  >
-                    <GraduationCap className="h-3.5 w-3.5" />
-                    Assign Track ({selectedStudentIdsForTrack.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => requestSetStudentsExempt(true)}
-                    className="btn-heritage-paper px-3 py-1.5 text-xs"
-                  >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Mark Exempt ({selectedStudentIdsForTrack.length})
-                  </button>
-                  {workspace.students.some(
-                    (s) => s.isExempt && selectedStudentIdsForTrack.includes(s.id)
-                  ) && (
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-col gap-2.5 border border-[#D6C6AA] bg-[#FAF6EC] px-3 py-2.5 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative min-w-[200px] flex-1 sm:flex-none sm:w-60">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5E5246]" />
+                      <input
+                        type="text"
+                        value={rosterSearch}
+                        onChange={(e) => setRosterSearch(e.target.value)}
+                        placeholder="Search name, ID, email..."
+                        className="folio-input w-full py-1.5 pl-8 pr-2.5 text-xs"
+                      />
+                    </div>
                     <button
                       type="button"
-                      onClick={() => requestSetStudentsExempt(false)}
-                      className="btn-heritage-paper px-3 py-1.5 text-xs"
+                      onClick={() => {
+                        setSelectedStudentIdsForTrack(
+                          allSelected ? [] : workspace.students.map((s) => s.id)
+                        );
+                      }}
+                      className={`px-3 py-1.5 text-xs whitespace-nowrap ${
+                        allSelected ? "btn-heritage-ink" : "btn-heritage-paper"
+                      }`}
                     >
-                      <ShieldOff className="h-3.5 w-3.5" />
-                      Unmark Exempt
+                      {allSelected ? "Deselect All" : "Select All"}
                     </button>
-                  )}
-                </>
-              )}
-              {renderAutoStampButton()}
-              {(() => {
-                const unsentStarterIds = workspace.students
-                  .filter((s) => s.mustChangePassword && !s.tempPasswordSentAt)
-                  .map((s) => s.id);
-                const targetIds =
-                  selectedStudentIdsForTrack.length > 0
-                    ? selectedStudentIdsForTrack
-                    : unsentStarterIds;
-                const disabled = tempPwEmailBusy || targetIds.length === 0;
-                return (
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => requestSendTempPasswords(targetIds, false)}
-                    title={
-                      targetIds.length === 0
-                        ? "All Starter PW students have already been emailed. Select specific students to resend."
-                        : selectedStudentIdsForTrack.length > 0
-                        ? `Generate and email temporary passwords via Brevo to ${targetIds.length} selected student(s)`
-                        : `Generate and email temporary passwords via Brevo to ${targetIds.length} unsent Starter PW student(s)`
-                    }
-                    className="btn-heritage-brass px-3 py-1.5 text-xs disabled:opacity-50"
-                  >
-                    {tempPwEmailBusy ? (
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <KeyRound className="h-3.5 w-3.5" />
+                    {systemProjectIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedStudentIdsForTrack(
+                            systemProjectOnlySelected ? [] : systemProjectIds
+                          )
+                        }
+                        title="Toggle selection for every student on the System Project finals track"
+                        className={`px-3 py-1.5 text-xs whitespace-nowrap ${
+                          systemProjectOnlySelected ? "btn-heritage-ink" : "btn-heritage-paper"
+                        }`}
+                      >
+                        <Laptop className="h-3.5 w-3.5" />
+                        System Project ({systemProjectIds.length})
+                      </button>
                     )}
-                    {tempPwEmailBusy
-                      ? "Emailing Passwords..."
-                      : targetIds.length > 0
-                      ? `Email Temp Passwords (${targetIds.length})`
-                      : "Email Temp Passwords"}
-                  </button>
-                );
-              })()}
-            </div>
-          </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {renderAutoStampButton()}
+                    {(() => {
+                      const targetIds =
+                        selectedStudentIdsForTrack.length > 0
+                          ? selectedStudentIdsForTrack
+                          : unsentPendingIds;
+                      return (
+                        <button
+                          type="button"
+                          disabled={tempPwEmailBusy || targetIds.length === 0}
+                          onClick={() => requestSendTempPasswords(targetIds, false)}
+                          title={
+                            targetIds.length === 0
+                              ? "All pending-setup students have already been sent login access. Select specific students to resend."
+                              : selectedStudentIdsForTrack.length > 0
+                              ? `Send login access credentials via email to ${targetIds.length} selected student(s)`
+                              : `Send login access credentials via email to ${targetIds.length} pending-setup student(s)`
+                          }
+                          className="btn-heritage-brass px-3 py-1.5 text-xs whitespace-nowrap disabled:opacity-50"
+                        >
+                          {tempPwEmailBusy ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <KeyRound className="h-3.5 w-3.5" />
+                          )}
+                          {tempPwEmailBusy
+                            ? "Sending Access..."
+                            : targetIds.length > 0
+                            ? `Send Login Access (${targetIds.length})`
+                            : "Send Login Access"}
+                        </button>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {/* Contextual Bulk Selection Bar (appears cleanly below without shifting Row 2) */}
+                {selectedStudentIdsForTrack.length > 0 && (
+                  <div className="flex flex-col gap-2 border border-[#16192C] bg-[#EFE6D2] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono text-xs font-bold uppercase tracking-wider text-[#16192C]">
+                        {selectedStudentIdsForTrack.length} Student
+                        {selectedStudentIdsForTrack.length === 1 ? "" : "s"} Selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStudentIdsForTrack([])}
+                        className="font-mono text-xs font-bold text-[#8A6923] hover:text-[#16192C] hover:underline cursor-pointer"
+                      >
+                        Clear selection
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowBatchAssignModal(true)}
+                        className="btn-heritage-ink px-3 py-1.5 text-xs whitespace-nowrap"
+                      >
+                        <GraduationCap className="h-3.5 w-3.5" />
+                        Assign Track ({selectedStudentIdsForTrack.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => requestSetStudentsExempt(true)}
+                        className="btn-heritage-paper px-3 py-1.5 text-xs whitespace-nowrap"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Mark Exempt ({selectedStudentIdsForTrack.length})
+                      </button>
+                      {workspace.students.some(
+                        (s) => s.isExempt && selectedStudentIdsForTrack.includes(s.id)
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => requestSetStudentsExempt(false)}
+                          className="btn-heritage-paper px-3 py-1.5 text-xs whitespace-nowrap"
+                        >
+                          <ShieldOff className="h-3.5 w-3.5" />
+                          Unmark Exempt
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {tempPwDispatchSummary && (
             <div
-              className={`flex flex-wrap items-center justify-between gap-2 border border-[#C6B393] border-l-4 px-3.5 py-2.5 text-xs ${
+              className={`flex flex-wrap items-center justify-between gap-2 border border-[#C6B393] border-l-4 px-4 py-3 text-xs ${
                 tempPwDispatchSummary.failedCount > 0 && tempPwDispatchSummary.sentCount === 0
                   ? "border-l-[#A92B2C] bg-[#FEE2E2] text-[#7F1D1D]"
                   : tempPwDispatchSummary.failedCount > 0
@@ -3431,188 +3551,190 @@ export function TeacherWorkspace({
               <button
                 type="button"
                 onClick={() => setTempPwDispatchSummary(null)}
-                className="text-[11px] font-bold underline cursor-pointer"
+                className="text-xs font-bold underline cursor-pointer"
               >
                 Dismiss
               </button>
             </div>
           )}
 
-          <div className="overflow-x-auto border border-[#C6B393] bg-white">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b-2 border-[#C6B393] bg-[#EFE6D2]">
-                  <th className="px-3 py-2.5 w-8">
-                    <input
-                      type="checkbox"
-                      checked={
-                        workspace.students.length > 0 &&
-                        selectedStudentIdsForTrack.length === workspace.students.length
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedStudentIdsForTrack(workspace.students.map((s) => s.id));
-                        } else {
-                          setSelectedStudentIdsForTrack([]);
-                        }
-                      }}
-                      className="rounded border-[#C6B393] text-[#8A6923] focus:ring-[#8A6923]"
-                    />
-                  </th>
-                  <th className="px-3 py-2.5">Student ID</th>
-                  <th className="px-3 py-2.5">Last Name</th>
-                  <th className="px-3 py-2.5">First Name</th>
-                  <th className="px-3 py-2.5">Middle Name</th>
-                  <th className="px-3 py-2.5">Course</th>
-                  <th className="px-3 py-2.5">APC Email</th>
-                  <th className="px-3 py-2.5">Finals Track / Module</th>
-                  <th className="px-3 py-2.5">Password State</th>
-                  <th className="px-3 py-2.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {workspace.students.map((st) => (
-                  <tr key={st.id} className="border-b border-[#EFE6D2] hover:bg-[#FDFBF7]">
-                    <td className="px-3 py-2">
-                      <input
-                        type="checkbox"
-                        checked={selectedStudentIdsForTrack.includes(st.id)}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setSelectedStudentIdsForTrack([...selectedStudentIdsForTrack, st.id]);
-                          } else {
-                            setSelectedStudentIdsForTrack(
-                              selectedStudentIdsForTrack.filter((id) => id !== st.id)
-                            );
-                          }
-                        }}
-                        className="rounded border-[#C6B393] text-[#8A6923] focus:ring-[#8A6923]"
-                      />
-                    </td>
-                    <td className="px-3 py-2 font-mono">{st.studentId || "-"}</td>
-                    <td className="px-3 py-2 font-bold text-[#16192C]">
-                      {st.lastName}
-                    </td>
-                    <td className="px-3 py-2 font-semibold text-[#16192C]">
-                      {st.firstName}
-                    </td>
-                    <td className="px-3 py-2 text-[#5E5246]">
-                      {st.middleName || "-"}
-                    </td>
-                    <td className="px-3 py-2">{st.courseCode || "-"}</td>
-                    <td className="px-3 py-2 font-mono text-[11px]">{st.email}</td>
-                    <td className="px-3 py-2">
-                      {st.finalsTrack === "SYSTEM" ? (
-                        <span className="inline-flex items-center gap-1.5 border border-[#16192C] bg-[#EEF1F8] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#16192C]">
-                          <Laptop className="h-3 w-3 shrink-0" />
-                          System Project
-                        </span>
-                      ) : st.finalsTrack === "OPENLEARNING_MODULE" ? (
-                        <div className="flex flex-col items-start gap-0.5">
-                          <span className="inline-flex items-center gap-1.5 border border-[#8A6923] bg-[#FDF6E3] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#784F0F]">
-                            <BookOpen className="h-3 w-3 shrink-0" />
-                            OpenLearning
-                          </span>
-                          {st.assignedModuleTitle ? (
-                            <span
-                              className="max-w-[200px] truncate text-[11px] font-medium text-[#5E5246]"
-                              title={st.assignedModuleTitle}
-                            >
-                              {st.assignedModuleTitle}
-                            </span>
-                          ) : (
-                            <span className="font-mono text-[10px] italic text-[#8A6923]">
-                              Awaiting module
-                            </span>
-                          )}
+          {/* MODERN RESPONSIVE STUDENT ROSTER CARD-LIST */}
+          {(() => {
+            const q = rosterSearch.trim().toLowerCase();
+            const filteredRoster = q
+              ? workspace.students.filter((st) =>
+                  `${st.lastName} ${st.firstName} ${st.middleName ?? ""} ${st.studentId ?? ""} ${st.courseCode ?? ""} ${st.email}`
+                    .toLowerCase()
+                    .includes(q)
+                )
+              : workspace.students;
+
+            if (filteredRoster.length === 0) {
+              return (
+                <div className="border border-dashed border-[#C6B393] bg-[#FFFBF3] p-8 text-center text-sm text-[#5E5246]">
+                  {workspace.students.length === 0
+                    ? `No students enrolled in ${workspace.section.code} yet. Click "Import XLSX" or "Add Student" to get started.`
+                    : `No students match "${rosterSearch}".`}
+                </div>
+              );
+            }
+
+            return (
+              <div className="space-y-2.5">
+                {filteredRoster.map((st) => {
+                  const isSelected = selectedStudentIdsForTrack.includes(st.id);
+                  const initials = `${st.firstName?.charAt(0) ?? ""}${st.lastName?.charAt(0) ?? ""}`.toUpperCase();
+                  const fullName = `${st.lastName}, ${st.firstName}${st.middleName ? ` ${st.middleName}` : ""}`;
+                  const live = tempPwStatusByStudentId[st.id];
+
+                  return (
+                    <div
+                      key={st.id}
+                      className={`flex flex-col gap-3 border p-4 transition xl:flex-row xl:items-center xl:justify-between ${
+                        isSelected
+                          ? "border-[#16192C] bg-[#FFFBF3] shadow-[3px_3px_0_rgba(22,25,44,0.12)]"
+                          : "border-[#C6B393] bg-white hover:border-[#8A6923] hover:bg-[#FDFBF7]"
+                      }`}
+                    >
+                      {/* LEFT: Checkbox + Monogram + Student Identity */}
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${fullName}`}
+                          checked={isSelected}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedStudentIdsForTrack([...selectedStudentIdsForTrack, st.id]);
+                            } else {
+                              setSelectedStudentIdsForTrack(
+                                selectedStudentIdsForTrack.filter((id) => id !== st.id)
+                              );
+                            }
+                          }}
+                          className="mt-1.5 h-4 w-4 shrink-0 cursor-pointer accent-[#8A6923]"
+                        />
+
+                        <div className="hidden h-10 w-10 shrink-0 items-center justify-center border border-[#C6B393] bg-[#EFE6D2] font-display text-sm font-bold text-[#16192C] sm:flex">
+                          {initials || "ST"}
                         </div>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 border border-[#C6B393] bg-[#FAF6EC] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#5E5246]">
-                          <Clock className="h-3 w-3 shrink-0" />
-                          Pending
-                        </span>
-                      )}
-                      {st.isExempt && (
-                        <span
-                          title="Exempt from tasks set as exempt (Auto Stamp)"
-                          className="mt-1 inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#09592C]"
-                        >
-                          <ShieldCheck className="h-3 w-3 shrink-0" />
-                          Exempt
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-col items-start gap-1">
-                        {st.mustChangePassword ? (
-                          <span className="border border-[#D4AB50] bg-[#FEF3C7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#78350F]">
-                            Starter PW
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                            <h4 className="font-display text-base font-bold leading-snug text-[#16192C]">
+                              {fullName}
+                            </h4>
+                            {st.studentId && (
+                              <span className="font-mono text-xs font-semibold text-[#5E5246] whitespace-nowrap">
+                                {st.studentId}
+                              </span>
+                            )}
+                            {st.courseCode && (
+                              <span className="border border-[#D6C6AA] bg-[#FAF6EC] px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-[#5E5246] whitespace-nowrap">
+                                {st.courseCode}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 font-mono text-xs text-[#5E5246] break-all sm:break-normal">
+                            {st.email}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* MIDDLE: Finals Track, Exemption & Password/Email Status */}
+                      <div className="flex flex-wrap items-center gap-2 pl-7 sm:pl-[4.25rem] xl:pl-0 xl:justify-end">
+                        {st.finalsTrack === "SYSTEM" ? (
+                          <span className="inline-flex items-center gap-1.5 border border-[#16192C] bg-[#EEF1F8] px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wide text-[#16192C] whitespace-nowrap">
+                            <Laptop className="h-3.5 w-3.5 shrink-0" />
+                            System Project
                           </span>
+                        ) : st.finalsTrack === "OPENLEARNING_MODULE" ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 border border-[#8A6923] bg-[#FDF6E3] px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wide text-[#784F0F] whitespace-nowrap">
+                              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                              OpenLearning
+                            </span>
+                            {st.assignedModuleTitle ? (
+                              <span
+                                className="max-w-[220px] truncate border border-[#E5DAC6] bg-[#FAF6EC] px-2 py-0.5 text-xs font-medium text-[#5E5246]"
+                                title={st.assignedModuleTitle}
+                              >
+                                {st.assignedModuleTitle}
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[11px] italic text-[#8A6923] whitespace-nowrap">
+                                Awaiting module
+                              </span>
+                            )}
+                          </div>
                         ) : (
-                          <span className="border border-[#0E8F47] bg-[#DCFCE7] px-2 py-0.5 font-mono text-[10px] font-bold text-[#09592C]">
-                            Personalized
+                          <span className="inline-flex items-center gap-1.5 border border-[#C6B393] bg-[#FAF6EC] px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wide text-[#5E5246] whitespace-nowrap">
+                            <Clock className="h-3.5 w-3.5 shrink-0" />
+                            Pending Track
                           </span>
                         )}
-                        {(() => {
-                          const live = tempPwStatusByStudentId[st.id];
-                          if (live?.status === "SENDING") {
-                            return (
-                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-[#5E5246]">
-                                <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                                Sending...
-                              </span>
-                            );
-                          }
-                          if (live?.status === "FAILED") {
-                            return (
-                              <span
-                                title={live.error || "Failed to send email"}
-                                className="inline-flex items-center gap-1 border border-[#A92B2C] bg-[#FEE2E2] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#7F1D1D]"
-                              >
-                                <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
-                                Email Failed
-                              </span>
-                            );
-                          }
-                          if (live?.status === "SENT") {
-                            return (
-                              <span className="inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#09592C]">
-                                <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
-                                Emailed
-                              </span>
-                            );
-                          }
-                          if (live?.status === "SKIPPED") {
-                            return (
-                              <span
-                                title={live.error || "Already emailed"}
-                                className="inline-flex items-center gap-1 border border-[#C6B393] bg-[#FAF6EC] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#5E5246]"
-                              >
-                                Already Emailed
-                              </span>
-                            );
-                          }
-                          if (st.tempPasswordSentAt) {
-                            return (
-                              <span
-                                title={`Temporary password emailed on ${formatDateTime(st.tempPasswordSentAt)}`}
-                                className="inline-flex items-center gap-1 border border-[#C6B393] bg-[#FAF6EC] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#5E5246]"
-                              >
-                                <Mail className="h-2.5 w-2.5 text-[#0E8F47]" />
-                                Emailed{" "}
-                                {new Date(st.tempPasswordSentAt).toLocaleDateString("en-PH", {
-                                  month: "short",
-                                  day: "numeric",
-                                })}
-                              </span>
-                            );
-                          }
-                          return null;
-                        })()}
+
+                        {st.isExempt && (
+                          <span
+                            title="Exempt from tasks set as exempt (Auto Stamp)"
+                            className="inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-wide text-[#09592C] whitespace-nowrap"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                            Exempt
+                          </span>
+                        )}
+
+                        {st.mustChangePassword ? (
+                          <span className="border border-[#D4AB50] bg-[#FEF3C7] px-2.5 py-1 font-mono text-[11px] font-bold text-[#78350F] whitespace-nowrap">
+                            Pending Setup
+                          </span>
+                        ) : (
+                          <span className="border border-[#0E8F47] bg-[#DCFCE7] px-2.5 py-1 font-mono text-[11px] font-bold text-[#09592C] whitespace-nowrap">
+                            Account Active
+                          </span>
+                        )}
+
+                        {live?.status === "SENDING" ? (
+                          <span className="inline-flex items-center gap-1.5 border border-[#C6B393] bg-[#FAF6EC] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#5E5246] whitespace-nowrap">
+                            <RefreshCw className="h-3 w-3 animate-spin" />
+                            Sending...
+                          </span>
+                        ) : live?.status === "FAILED" ? (
+                          <span
+                            title={live.error || "Failed to send email"}
+                            className="inline-flex items-center gap-1 border border-[#A92B2C] bg-[#FEE2E2] px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-[#7F1D1D] whitespace-nowrap"
+                          >
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                            Email Failed
+                          </span>
+                        ) : live?.status === "SENT" ? (
+                          <span className="inline-flex items-center gap-1 border border-[#0E8F47] bg-[#DCFCE7] px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-[#09592C] whitespace-nowrap">
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            Emailed
+                          </span>
+                        ) : live?.status === "SKIPPED" ? (
+                          <span
+                            title={live.error || "Already emailed"}
+                            className="inline-flex items-center gap-1 border border-[#C6B393] bg-[#FAF6EC] px-2.5 py-1 font-mono text-[11px] font-bold uppercase text-[#5E5246] whitespace-nowrap"
+                          >
+                            Already Emailed
+                          </span>
+                        ) : st.tempPasswordSentAt ? (
+                          <span
+                            title={`Temporary password emailed on ${formatDateTime(st.tempPasswordSentAt)}`}
+                            className="inline-flex items-center gap-1 border border-[#C6B393] bg-[#FAF6EC] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#5E5246] whitespace-nowrap"
+                          >
+                            <Mail className="h-3 w-3 text-[#0E8F47]" />
+                            Emailed{" "}
+                            {new Date(st.tempPasswordSentAt).toLocaleDateString("en-PH", {
+                              month: "short",
+                              day: "numeric",
+                            })}
+                          </span>
+                        ) : null}
                       </div>
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
+
+                      {/* RIGHT: Per-Student Actions */}
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[#EFE6D2] pt-3 pl-7 sm:pl-[4.25rem] xl:border-t-0 xl:pt-0 xl:pl-0 xl:shrink-0">
                         <button
                           type="button"
                           disabled={tempPwEmailBusy}
@@ -3621,30 +3743,30 @@ export function TeacherWorkspace({
                           }
                           title={
                             st.tempPasswordSentAt
-                              ? `Resend a new temporary password via Brevo to ${st.email}`
-                              : `Generate and email a temporary password via Brevo to ${st.email}`
+                              ? `Resend login access credentials via email to ${st.email}`
+                              : `Send login access credentials via email to ${st.email}`
                           }
-                          className="btn-heritage-paper px-2.5 py-1 text-[11px] disabled:opacity-50"
+                          className="btn-heritage-paper px-3 py-1.5 text-xs whitespace-nowrap disabled:opacity-50"
                         >
-                          <KeyRound className="h-3 w-3 text-[#8A6923]" />
-                          {st.tempPasswordSentAt ? "Resend PW" : "Email PW"}
+                          <KeyRound className="h-3.5 w-3.5 text-[#8A6923]" />
+                          {st.tempPasswordSentAt ? "Resend Access" : "Send Access"}
                         </button>
                         {renderNotifyStudentButton(st, "normal")}
                         <button
                           type="button"
                           onClick={() => openEditStudentDrawer(st)}
-                          className="btn-heritage-paper px-3 py-1 text-[11px]"
+                          className="btn-heritage-paper px-3 py-1.5 text-xs whitespace-nowrap"
                         >
-                          <Edit3 className="h-3 w-3" />
+                          <Edit3 className="h-3.5 w-3.5" />
                           Edit
                         </button>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -3929,7 +4051,7 @@ export function TeacherWorkspace({
                             className="btn-heritage-primary flex-1 py-2 text-xs font-bold disabled:opacity-50"
                           >
                             <KeyRound className="h-3.5 w-3.5" />
-                            Email Temp Passwords ({importReport.importedStudentIds.length})
+                            Send Login Access ({importReport.importedStudentIds.length})
                           </button>
                         </div>
                       </div>
